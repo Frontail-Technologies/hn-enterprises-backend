@@ -6,6 +6,7 @@ import {
   customFieldDefinitions,
   importBatches,
   importRows,
+  masterValues,
   plumbers,
   projectSites,
   projects,
@@ -689,6 +690,7 @@ export async function matchRows(rows: NormalizedImportRow[]) {
     // record (its JSON columns make this the slowest query of the preview).
     db.select({ id: customers.id, normalizedTrBpNumber: customers.normalizedTrBpNumber }).from(customers),
   ]);
+  const masterLists = await loadImportMasterLists(db);
 
   const projectsByCode = new Map<string, ExistingProject>();
   const projectsByNameCity = new Map<string, ExistingProject>();
@@ -760,8 +762,96 @@ export async function matchRows(rows: NormalizedImportRow[]) {
       row.issues.push("Customer already exists with this BP/TR number");
     }
 
+    applyValueChecks(row, masterLists);
     return row;
   });
+}
+
+type MasterCategory = "connection_types" | "house_types" | "schemes" | "meter_types" | "payment_types";
+export type MasterLists = Map<MasterCategory, Map<string, string>>;
+
+/** Active master values (key: lower-case value) for the dropdown columns of the sheet. */
+async function loadImportMasterLists(db: Db): Promise<MasterLists> {
+  const categories: MasterCategory[] = ["connection_types", "house_types", "schemes", "meter_types", "payment_types"];
+  const rows = await db
+    .select({ category: masterValues.category, value: masterValues.value })
+    .from(masterValues)
+    .where(and(inArray(masterValues.category, categories), eq(masterValues.status, "active")));
+  const lists: MasterLists = new Map(categories.map((category) => [category, new Map<string, string>()]));
+  for (const row of rows) lists.get(row.category as MasterCategory)?.set(normalizeKey(row.value), row.value);
+  return lists;
+}
+
+/** Letters and digits only: "On Hold", "on-hold" and "ONHOLD" are the same status. */
+const statusKey = (value: unknown) => normalizeKey(value).replace(/[^a-z0-9]/g, "");
+
+const PAYMENT_STATUSES = ["Pending", "In Review", "Approved", "Rejected", "Completed"];
+const WORKABLE_STATUSES = ["Workable", "Partially Workable", "Not Workable"];
+const YES_NO_FIELDS: Array<[string, string]> = [
+  ["jobCardDone", "Job Card Done"],
+  ["jmrDone", "JMR Done"],
+  ["jmrSubmittedInPbg", "JMR Submitted in PBG"],
+  ["giBillDone", "GI Bill Done"],
+  ["gcBillDone", "GC Bill Done"],
+  ["conversionBillDone", "Conversion Bill Done"],
+];
+
+function addWarning(row: NormalizedImportRow, message: string) {
+  if (!row.warnings.includes(message)) row.warnings.push(message);
+}
+
+/**
+ * Values that should come from a list: fix the spelling / case to the list's
+ * value, or warn - never turn an unknown value into a default without saying so.
+ */
+export function applyValueChecks(row: NormalizedImportRow, masters: MasterLists) {
+  const fromMaster = (label: string, category: MasterCategory, value: unknown, set: (value: string) => void) => {
+    const text = normalizeText(value);
+    if (!text) return;
+    const list = masters.get(category);
+    if (!list?.size) return; // nothing set up in Masters yet
+    const match = list.get(normalizeKey(text));
+    if (match) set(match);
+    else addWarning(row, `${label} "${text}" is not in Masters - saved as typed`);
+  };
+  const fromList = (label: string, options: string[], value: unknown, set: (value: string) => void) => {
+    const text = normalizeText(value);
+    if (!text) return;
+    const match = options.find((option) => statusKey(option) === statusKey(text));
+    if (match) set(match);
+    else addWarning(row, `${label} "${text}" is not one of: ${options.join(", ")} - saved as typed`);
+  };
+
+  fromMaster("Connection Type", "connection_types", row.connectionType, (value) => (row.connectionType = value));
+  fromMaster("House Type", "house_types", row.houseType, (value) => (row.houseType = value));
+  fromMaster("Scheme", "schemes", row.scheme, (value) => (row.scheme = value));
+  const commissioning = row.commissioningConversion as Record<string, unknown>;
+  fromMaster("Meter Type", "meter_types", commissioning.meterType, (value) => (commissioning.meterType = value));
+  const billing = row.billingCompletion as Record<string, unknown>;
+  fromMaster("Payment Mode", "payment_types", billing.paymentMode, (value) => (billing.paymentMode = value));
+  fromList("Payment Status", PAYMENT_STATUSES, billing.paymentStatus, (value) => (billing.paymentStatus = value));
+  const survey = row.survey as Record<string, unknown>;
+  fromList("Workable Status", WORKABLE_STATUSES, survey.workableStatus, (value) => (survey.workableStatus = value));
+
+  for (const [key, label] of YES_NO_FIELDS) {
+    const value = billing[key];
+    if (typeof value === "string" && value.trim()) {
+      addWarning(row, `${label} "${value}" is not Yes / No - left empty`);
+      delete billing[key];
+    }
+  }
+
+  if (row.customerStatus && !CUSTOMER_STATUS_KEYS.has(statusKey(row.customerStatus))) {
+    addWarning(row, `Customer Status "${row.customerStatus}" not recognised - saved as Active`);
+  }
+  for (const record of row.lmcPipeRecords) {
+    for (const [field, label] of [["layingStatus", "Laying"], ["testingStatus", "Testing"], ["purgingStatus", "Purging"]] as const) {
+      const value = record[field];
+      if (value && !PIPE_STATUS_KEYS.has(statusKey(value))) {
+        addWarning(row, `${record.pipeSize.replace("_", " ")} ${label} Status "${value}" not recognised - saved as Not Started`);
+      }
+    }
+  }
 }
 
 function buildSummary(fileName: string, rows: NormalizedImportRow[]): ImportPreviewSummary {
@@ -900,10 +990,12 @@ function serializeNormalizedRow(row: NormalizedImportRow): Record<string, unknow
   };
 }
 
+const CUSTOMER_STATUS_KEYS = new Set(["draft", "pending", "active", "inactive", "onhold", "hold", "completed", "complete", "archived"]);
+
 function mapCustomerStatus(
   status: string,
 ): "draft" | "pending" | "active" | "inactive" | "on_hold" | "completed" | "archived" {
-  const normalized = normalizeKey(status);
+  const normalized = statusKey(status);
   if (normalized === "draft") return "draft";
   if (normalized === "pending") return "pending";
   if (normalized === "inactive") return "inactive";
@@ -965,8 +1057,13 @@ function buildPipeRecordValues(
   }));
 }
 
+const PIPE_STATUS_KEYS = new Set([
+  "notstarted", "inprogress", "layingcompleted", "layingdone", "completed", "testingpending", "testingcompleted",
+  "testingdone", "passed", "purgingcompleted", "purgingdone", "notrequired", "na", "onhold", "hold",
+]);
+
 function mapPipeStatus(status?: string): DbPipeStatus {
-  const normalized = normalizeKey(status);
+  const normalized = statusKey(status);
   if (normalized === "inprogress") return "in_progress";
   if (normalized === "layingcompleted" || normalized === "layingdone" || normalized === "completed") {
     return "laying_completed";

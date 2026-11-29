@@ -1,4 +1,4 @@
-import { readSheetRows, normalizeKey } from "@modules/master-import/master-import.mapper";
+import { readSheetRows, normalizeKey, normalizeDayFirstDate } from "@modules/master-import/master-import.mapper";
 import { getDb } from "@db";
 import { payments, plumbers } from "@db/schema";
 import type { PaymentCategory } from "./payments.types";
@@ -46,7 +46,8 @@ function cell(row: Record<string, unknown>, key: string): string {
 
 function parseDate(value: string): Date | null {
   if (!value) return null;
-  const parsed = new Date(value);
+  // "05-11-2026" is 5 November (day first), not 11 May.
+  const parsed = new Date(normalizeDayFirstDate(value));
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 

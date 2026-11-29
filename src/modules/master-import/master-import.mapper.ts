@@ -449,7 +449,7 @@ function resolveHeaderTarget(label: string): FieldTarget | null {
   return null;
 }
 
-function createEmptyNormalizedRow(row: RawSheetRow): NormalizedImportRow {
+export function createEmptyNormalizedRow(row: RawSheetRow): NormalizedImportRow {
   return {
     rowNumber: row.rowNumber,
     rawData: row.values,
