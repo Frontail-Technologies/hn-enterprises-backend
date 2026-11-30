@@ -82,6 +82,18 @@ const HEADER_ALIASES: Record<string, FieldTarget> = {
   surveydate: "survey.surveyDate",
   workablestatus: "survey.workableStatus",
   surveyremarks: "survey.obstaclesRemarks",
+  latitude: "survey.latitude",
+  lat: "survey.latitude",
+  longitude: "survey.longitude",
+  long: "survey.longitude",
+  lng: "survey.longitude",
+  lon: "survey.longitude",
+  gps: "survey.gpsLocation",
+  gpslocation: "survey.gpsLocation",
+  latlong: "survey.gpsLocation",
+  latlng: "survey.gpsLocation",
+  latitudelongitude: "survey.gpsLocation",
+  coordinates: "survey.gpsLocation",
   siteaccessibility: "survey.siteAccessibility",
   meterplacement: "survey.meterPlacement",
   pipelineroute: "survey.pipelineRoute",
@@ -274,6 +286,44 @@ export function consolidateAddress(row: NormalizedImportRow) {
   }
 }
 
+/**
+ * Latitude / Longitude columns (or one "lat, lng" Location column) -> numbers
+ * on the survey, which the map reads. Swapped values (longitude first, as
+ * Indian sites have lng 68-98 / lat 6-38) are put right; anything unreadable
+ * is dropped with a warning.
+ */
+export function applyCoordinates(row: NormalizedImportRow) {
+  const survey = row.survey as Record<string, unknown>;
+  const combined = typeof survey.gpsLocation === "string" ? survey.gpsLocation : "";
+  delete survey.gpsLocation;
+  let latText = String(survey.latitude ?? "").trim();
+  let lngText = String(survey.longitude ?? "").trim();
+  if (combined && !latText && !lngText) {
+    const parts = combined.split(/[,;\s]+/).filter(Boolean);
+    latText = parts[0] ?? "";
+    lngText = parts[1] ?? "";
+  }
+  delete survey.latitude;
+  delete survey.longitude;
+  if (!latText && !lngText) return;
+
+  let lat = Number(latText);
+  let lng = Number(lngText);
+  if (!latText || !lngText || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    row.warnings.push(`Location "${[latText, lngText].filter(Boolean).join(", ")}" is not a valid latitude / longitude - left empty`);
+    return;
+  }
+  const inIndia = (a: number, b: number) => a >= 6 && a <= 38 && b >= 68 && b <= 98;
+  if (!inIndia(lat, lng) && inIndia(lng, lat)) {
+    [lat, lng] = [lng, lat];
+    row.warnings.push("Latitude and longitude looked swapped - corrected");
+  } else if (!inIndia(lat, lng)) {
+    row.warnings.push(`Location ${lat}, ${lng} is outside India - check it`);
+  }
+  survey.latitude = lat;
+  survey.longitude = lng;
+}
+
 export function applyBaseValidation(row: NormalizedImportRow) {
   if (!row.trBpNumber) row.issues.push("BP/TR number is required");
 
@@ -303,6 +353,7 @@ export function mapRows(rows: RawSheetRow[]): NormalizedImportRow[] {
     }
 
     consolidateAddress(normalized);
+    applyCoordinates(normalized);
     applyBaseValidation(normalized);
 
     const trBpKey = normalizeKey(normalized.trBpNumber);
