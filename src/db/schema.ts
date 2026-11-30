@@ -23,3 +23,4 @@ export * from "./schemas/report-template.schema";
 export * from "./schemas/recycle-bin.schema";
 export * from "./schemas/project-member.schema";
 export * from "./schemas/app-setting.schema";
+export * from "./schemas/ai-scan-log.schema";

@@ -4,7 +4,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import sharp from "sharp";
 import { z } from "zod";
 import { getDb } from "@db";
-import { customers, masterValues } from "@db/schema";
+import { aiScanLogs, customers, masterValues } from "@db/schema";
 import { accessibleProjectIds } from "@modules/projects/project-access.service";
 import type { AuthTokenPayload } from "@types";
 
@@ -45,6 +45,19 @@ Meter type: the size printed on the meter (G1.6, G2.5, G4, G6 ...), returned exa
 
 Regulator number: only if a gas regulator with its own serial label is visible.`;
 
+/** USD per million tokens (input, output). Unknown models (a fallback) are priced like Sonnet. */
+const RATES: Array<[prefix: string, input: number, output: number]> = [
+  ["claude-haiku-5", 0.1, 0.5],
+  ["claude-sonnet-5", 2, 10],
+  ["claude-opus-5", 4, 20],
+];
+export function costUsd(model: string, inputTokens: number, outputTokens: number) {
+  const [, input, output] = RATES.find(([prefix]) => model.startsWith(prefix)) ?? RATES[1]!;
+  return (inputTokens * input + outputTokens * output) / 1_000_000;
+}
+
+type CallUsage = { model: string; inputTokens: number; outputTokens: number; costUsd: number };
+
 let client: Anthropic | null = null;
 function anthropic() {
   if (!process.env.ANTHROPIC_API_KEY) {
@@ -83,7 +96,12 @@ async function loadMeterTypes() {
   return rows.map((row) => row.value);
 }
 
-async function readWith(model: typeof FAST_MODEL | typeof CAREFUL_MODEL, image: string, meterTypes: string[]): Promise<MeterRead> {
+async function readWith(
+  model: typeof FAST_MODEL | typeof CAREFUL_MODEL,
+  image: string,
+  meterTypes: string[],
+  calls: CallUsage[],
+): Promise<MeterRead> {
   const isSonnet = model === CAREFUL_MODEL;
   const response = await anthropic().beta.messages.parse({
     model,
@@ -106,6 +124,12 @@ async function readWith(model: typeof FAST_MODEL | typeof CAREFUL_MODEL, image: 
     ],
   });
 
+  calls.push({
+    model: response.model,
+    inputTokens: response.usage.input_tokens,
+    outputTokens: response.usage.output_tokens,
+    costUsd: costUsd(response.model, response.usage.input_tokens, response.usage.output_tokens),
+  });
   console.info("[meter-scan]", {
     model: response.model,
     stop: response.stop_reason,
@@ -166,26 +190,64 @@ async function findMeterOwner(meterNo: string, excludeCustomerId: string | undef
     : { customerId: null, name: "", trBpNumber: "", otherProject: true };
 }
 
+/** Never fails the scan: the log table may not be migrated yet. */
+async function logScan(entry: {
+  userId: string;
+  customerId?: string;
+  status: "success" | "failed";
+  calls: CallUsage[];
+  result?: unknown;
+  error?: string;
+}) {
+  try {
+    await getDb().insert(aiScanLogs).values({
+      userId: entry.userId,
+      customerId: entry.customerId ?? null,
+      status: entry.status,
+      models: [...new Set(entry.calls.map((call) => call.model))].join(" + "),
+      inputTokens: entry.calls.reduce((sum, call) => sum + call.inputTokens, 0),
+      outputTokens: entry.calls.reduce((sum, call) => sum + call.outputTokens, 0),
+      costUsd: entry.calls.reduce((sum, call) => sum + call.costUsd, 0).toFixed(6),
+      result: entry.result ?? null,
+      error: entry.error ?? null,
+    });
+  } catch (error) {
+    console.error("[meter-scan] log failed", error);
+  }
+}
+
 export const meterScanService = {
   async scan(file: File, customerId: string | undefined, currentUser: AuthTokenPayload) {
     anthropic(); // fail fast when not set up, before using up the quota
     takeDailyQuota(currentUser.id);
-    const [image, meterTypes] = await Promise.all([toModelImage(file), loadMeterTypes()]);
+    const calls: CallUsage[] = [];
+    try {
+      const [image, meterTypes] = await Promise.all([toModelImage(file), loadMeterTypes()]);
 
-    let read = await readWith(FAST_MODEL, image, meterTypes);
-    let model: string = FAST_MODEL;
-    if (needsCarefulRead(read)) {
-      try {
-        read = await readWith(CAREFUL_MODEL, image, meterTypes);
-        model = CAREFUL_MODEL;
-      } catch (error) {
-        console.warn("[meter-scan] careful read failed, keeping the fast read", error);
+      let read = await readWith(FAST_MODEL, image, meterTypes, calls);
+      if (needsCarefulRead(read)) {
+        try {
+          read = await readWith(CAREFUL_MODEL, image, meterTypes, calls);
+        } catch (error) {
+          console.warn("[meter-scan] careful read failed, keeping the fast read", error);
+        }
       }
-    }
 
-    const result = cleanMeterRead(read, meterTypes);
-    if (!result.isGasMeter) throw new Error("This doesn't look like a gas meter - take the photo of the meter face");
-    const duplicate = await findMeterOwner(result.meterNo, customerId, currentUser);
-    return { ...result, model, duplicate };
+      const result = cleanMeterRead(read, meterTypes);
+      if (!result.isGasMeter) throw new Error("This doesn't look like a gas meter - take the photo of the meter face");
+      const duplicate = await findMeterOwner(result.meterNo, customerId, currentUser);
+      const model = calls.at(-1)?.model ?? FAST_MODEL;
+      await logScan({ userId: currentUser.id, customerId, status: "success", calls, result: { ...result, duplicate: Boolean(duplicate) } });
+      return { ...result, model, duplicate };
+    } catch (error) {
+      await logScan({
+        userId: currentUser.id,
+        customerId,
+        status: "failed",
+        calls,
+        error: error instanceof Error ? error.message.slice(0, 300) : "Unknown error",
+      });
+      throw error;
+    }
   },
 };
