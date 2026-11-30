@@ -8,6 +8,7 @@ const masters: MasterLists = new Map([
   ["schemes", new Map()],
   ["meter_types", new Map([["g4", "G4"]])],
   ["payment_types", new Map([["cash", "Cash"]])],
+  ["regulator_pressures", new Map([["21mbar", "21 mbar"]])],
 ]);
 
 function row() {
@@ -18,12 +19,13 @@ describe("import value checks", () => {
   it("fixes case to the master / list value", () => {
     const r = row();
     r.connectionType = "domestic";
-    r.commissioningConversion = { meterType: "g4" };
+    r.commissioningConversion = { meterType: "g4", regulatorPressure: "21MBAR" };
     r.billingCompletion = { paymentMode: "CASH", paymentStatus: "in review" };
     r.survey = { workableStatus: "partially-workable" };
     applyValueChecks(r, masters);
     expect(r.connectionType).toBe("Domestic");
     expect(r.commissioningConversion.meterType).toBe("G4");
+    expect(r.commissioningConversion.regulatorPressure).toBe("21 mbar");
     expect(r.billingCompletion.paymentMode).toBe("Cash");
     expect(r.billingCompletion.paymentStatus).toBe("In Review");
     expect(r.survey.workableStatus).toBe("Partially Workable");

@@ -49,4 +49,6 @@ export const MASTER_VALUES_SEED: Record<MasterValueCategory, string[]> = {
     "Other",
   ],
   meter_types: ["G1.6", "G2.5", "G4", "G6"],
+  // Regulator outlet pressure: 21 mbar to the home, 100 mbar from a service regulator.
+  regulator_pressures: ["21 mbar", "100 mbar"],
 };

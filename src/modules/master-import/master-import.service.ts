@@ -767,20 +767,24 @@ export async function matchRows(rows: NormalizedImportRow[]) {
   });
 }
 
-type MasterCategory = "connection_types" | "house_types" | "schemes" | "meter_types" | "payment_types";
+type MasterCategory = "connection_types" | "house_types" | "schemes" | "meter_types" | "payment_types" | "regulator_pressures";
 export type MasterLists = Map<MasterCategory, Map<string, string>>;
 
 /** Active master values (key: lower-case value) for the dropdown columns of the sheet. */
 async function loadImportMasterLists(db: Db): Promise<MasterLists> {
-  const categories: MasterCategory[] = ["connection_types", "house_types", "schemes", "meter_types", "payment_types"];
+  const categories: MasterCategory[] = ["connection_types", "house_types", "schemes", "meter_types", "payment_types", "regulator_pressures"];
   const rows = await db
     .select({ category: masterValues.category, value: masterValues.value })
     .from(masterValues)
-    .where(and(inArray(masterValues.category, categories), eq(masterValues.status, "active")));
+    // Compared as text: works before a newer category (regulator_pressures) is migrated.
+    .where(and(inArray(sql<string>`${masterValues.category}::text`, categories), eq(masterValues.status, "active")));
   const lists: MasterLists = new Map(categories.map((category) => [category, new Map<string, string>()]));
-  for (const row of rows) lists.get(row.category as MasterCategory)?.set(normalizeKey(row.value), row.value);
+  for (const row of rows) lists.get(row.category as MasterCategory)?.set(masterKey(row.value), row.value);
   return lists;
 }
+
+/** Master values match ignoring case and spaces ("21MBAR" = "21 mbar"). */
+const masterKey = (value: unknown) => normalizeKey(value).replace(/\s/g, "");
 
 /** Letters and digits only: "On Hold", "on-hold" and "ONHOLD" are the same status. */
 const statusKey = (value: unknown) => normalizeKey(value).replace(/[^a-z0-9]/g, "");
@@ -810,7 +814,7 @@ export function applyValueChecks(row: NormalizedImportRow, masters: MasterLists)
     if (!text) return;
     const list = masters.get(category);
     if (!list?.size) return; // nothing set up in Masters yet
-    const match = list.get(normalizeKey(text));
+    const match = list.get(masterKey(text));
     if (match) set(match);
     else addWarning(row, `${label} "${text}" is not in Masters - saved as typed`);
   };
@@ -827,6 +831,7 @@ export function applyValueChecks(row: NormalizedImportRow, masters: MasterLists)
   fromMaster("Scheme", "schemes", row.scheme, (value) => (row.scheme = value));
   const commissioning = row.commissioningConversion as Record<string, unknown>;
   fromMaster("Meter Type", "meter_types", commissioning.meterType, (value) => (commissioning.meterType = value));
+  fromMaster("Regulator Pressure", "regulator_pressures", commissioning.regulatorPressure, (value) => (commissioning.regulatorPressure = value));
   const billing = row.billingCompletion as Record<string, unknown>;
   fromMaster("Payment Mode", "payment_types", billing.paymentMode, (value) => (billing.paymentMode = value));
   fromList("Payment Status", PAYMENT_STATUSES, billing.paymentStatus, (value) => (billing.paymentStatus = value));

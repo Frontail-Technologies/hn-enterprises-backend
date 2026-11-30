@@ -32,6 +32,7 @@ export const MeterReadSchema = z.object({
   meterType: z.string().describe('Meter size, exactly one of the allowed types given, e.g. "G4". "" when not printed or not in the list.'),
   regulatorNo: z.string().describe('Serial number of the gas regulator if one is visible in the photo, spaces removed. "" otherwise.'),
   regulatorNoConfidence: Confidence,
+  regulatorPressure: z.string().describe('Outlet pressure printed on the regulator label (Pout / outlet), exactly one of the allowed pressures given, e.g. "21 mbar". "" when no regulator label is visible.'),
   notes: z.string().describe("One short line on anything unclear (glare, blur, a digit between two numbers). \"\" if all clear."),
 });
 export type MeterRead = z.infer<typeof MeterReadSchema>;
@@ -44,7 +45,7 @@ Reading: the counter wheels, in two parts - "reading" = the black (or white-on-b
 
 Meter type: the size printed on the meter (G1.6, G2.5, G4, G6 ...), returned exactly as written in the allowed list. "BK-G4M" means G4.
 
-Regulator number: only if a gas regulator with its own serial label is visible.`;
+Regulator number and pressure: only if a gas regulator with its own label is visible. The pressure is the outlet one (Pout, e.g. "6 bar / 21 mbar" -> 21 mbar), never the inlet.`;
 
 /** USD per million tokens (input, output). Unknown models (a fallback) are priced like Sonnet. */
 const RATES: Array<[prefix: string, input: number, output: number]> = [
@@ -89,18 +90,25 @@ export async function toModelImage(file: File) {
   return output.toString("base64");
 }
 
-export async function loadMeterTypes() {
+/** Values the model must pick from (Masters): meter types and regulator pressures. */
+export type ScanLists = { meterTypes: string[]; pressures: string[] };
+
+export async function loadScanLists(): Promise<ScanLists> {
   const rows = await getDb()
-    .select({ value: masterValues.value })
+    .select({ category: masterValues.category, value: masterValues.value })
     .from(masterValues)
-    .where(and(eq(masterValues.category, "meter_types"), eq(masterValues.status, "active")));
-  return rows.map((row) => row.value);
+    // Compared as text: works before the regulator_pressures enum value is migrated.
+    .where(and(sql`${masterValues.category}::text in ('meter_types', 'regulator_pressures')`, eq(masterValues.status, "active")));
+  return {
+    meterTypes: rows.filter((row) => row.category === "meter_types").map((row) => row.value),
+    pressures: rows.filter((row) => row.category === "regulator_pressures").map((row) => row.value),
+  };
 }
 
 export async function readWith(
   model: typeof FAST_MODEL | typeof CAREFUL_MODEL,
   image: string,
-  meterTypes: string[],
+  lists: ScanLists,
   calls: CallUsage[],
 ): Promise<MeterRead> {
   const isSonnet = model === CAREFUL_MODEL;
@@ -118,7 +126,11 @@ export async function readWith(
           { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
           {
             type: "text",
-            text: `Allowed meter types: ${meterTypes.length ? meterTypes.join(", ") : "(none set up - return the size as printed)"}.\nRead this meter photo.`,
+            text: [
+              `Allowed meter types: ${lists.meterTypes.length ? lists.meterTypes.join(", ") : "(none set up - return the size as printed)"}.`,
+              `Allowed regulator pressures: ${lists.pressures.length ? lists.pressures.join(", ") : "(none set up - return it as printed)"}.`,
+              "Read this meter photo.",
+            ].join("\n"),
           },
         ],
       },
@@ -153,19 +165,22 @@ const READING_DIGITS = 8;
  * Clean what the model returned: the reading as the whole counter (black +
  * red wheels, as the app's 8-digit box shows it), no spaces, type only from the list.
  */
-export function cleanMeterRead(read: MeterRead, meterTypes: string[]) {
+export function cleanMeterRead(read: MeterRead, lists: ScanLists) {
+  const squash = (value: string) => value.toLowerCase().replace(/\s/g, "");
+  const pick = (options: string[], value: string) =>
+    options.length ? (options.find((option) => squash(option) === squash(value)) ?? "") : value.trim();
   const code = (value: string) => value.toUpperCase().replace(/[^A-Z0-9/-]/g, "");
   const black = read.reading.replace(/\D/g, "");
   const red = read.readingRed.replace(/\D/g, "");
   // Unreadable red wheels count as 0 litres so the black digits stay in their places.
   const reading = black ? (black + (red || "0".repeat(Math.max(READING_DIGITS - black.length, 0)))).slice(0, READING_DIGITS) : "";
-  const type = meterTypes.find((item) => item.toLowerCase().replace(/\s/g, "") === read.meterType.toLowerCase().replace(/\s/g, ""));
   return {
     isGasMeter: read.isGasMeter,
     meterNo: code(read.meterNo),
     reading,
-    meterType: meterTypes.length ? (type ?? "") : read.meterType.trim(),
+    meterType: pick(lists.meterTypes, read.meterType),
     regulatorNo: code(read.regulatorNo),
+    regulatorPressure: read.regulatorPressure ? pick(lists.pressures, read.regulatorPressure) : "",
     confidence: {
       meterNo: read.meterNo ? read.meterNoConfidence : "low",
       reading: reading ? read.readingConfidence : "low",
@@ -236,18 +251,18 @@ export const meterScanService = {
     takeDailyQuota(currentUser.id);
     const calls: CallUsage[] = [];
     try {
-      const [image, meterTypes] = await Promise.all([toModelImage(file), loadMeterTypes()]);
+      const [image, lists] = await Promise.all([toModelImage(file), loadScanLists()]);
 
-      let read = await readWith(FAST_MODEL, image, meterTypes, calls);
+      let read = await readWith(FAST_MODEL, image, lists, calls);
       if (needsCarefulRead(read)) {
         try {
-          read = await readWith(CAREFUL_MODEL, image, meterTypes, calls);
+          read = await readWith(CAREFUL_MODEL, image, lists, calls);
         } catch (error) {
           console.warn("[meter-scan] careful read failed, keeping the fast read", error);
         }
       }
 
-      const result = cleanMeterRead(read, meterTypes);
+      const result = cleanMeterRead(read, lists);
       if (!result.isGasMeter) throw new Error("This doesn't look like a gas meter - take the photo of the meter face");
       const duplicate = await findMeterOwner(result.meterNo, customerId, currentUser);
       const model = calls.at(-1)?.model ?? FAST_MODEL;
