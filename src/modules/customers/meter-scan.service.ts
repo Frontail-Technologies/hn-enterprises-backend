@@ -35,9 +35,9 @@ export const MeterReadSchema = z.object({
 });
 export type MeterRead = z.infer<typeof MeterReadSchema>;
 
-const SYSTEM_PROMPT = `You read photos of domestic / commercial PNG gas meters in India (diaphragm meters such as Honeywell / Elster BK-G4, Itron, Pietro Fiorentini, Raychem) for a field app. A supervisor confirms every value you return, so never guess: when a value is not clearly visible, return "" and say why in notes.
+const SYSTEM_PROMPT = `You read photos of domestic / commercial PNG gas meters in India (diaphragm meters such as Honeywell / Elster BK-G4, Itron, Pietro Fiorentini, Raychem) for a field app. A supervisor checks every value you return against the meter, so give your best reading even when it is partly unclear (glare, blur, a photo of a screen) and mark it with a low confidence - return "" only when the value is not in the photo at all. Say what was unclear in notes.
 
-Meter number (serial): the meter's own serial, usually near "S/N", "Sr. No.", "Meter No." or a barcode, sometimes printed in groups ("7 ELS25 3981 2099") - join the groups without spaces. It is not the year of manufacture, the approval / type-approval code (e.g. "DE-07-MI002-PTB001", "NO-4701BM0443"), a standard (e.g. "EN 1359"), Qmax / Qmin, pressure or the pulse value.
+Meter number (serial): the meter's own serial, usually near "S/N", "Sr. No.", "Meter No.", or printed under / beside a barcode or QR code (smart meters often have only that), sometimes in groups ("7 ELS25 3981 2099") - join the groups without spaces. It can mix letters and digits (e.g. "70726D74231108DA"). It is not the year of manufacture, the approval / type-approval code (e.g. "DE-07-MI002-PTB001", "NO-4701BM0443"), a standard (e.g. "EN 1359"), Qmax / Qmin, pressure or the pulse value.
 
 Reading: the counter wheels. Return only the whole cubic metres - the black (or white-on-black) digits before the red digits / decimal mark; never the red litre digits. Keep leading zeros. If a wheel is between two digits, use the lower digit and lower the confidence.
 
@@ -77,7 +77,7 @@ function takeDailyQuota(userId: string) {
 }
 
 /** Phone photos are 3-12 MB; the model needs ~1500 px. */
-async function toModelImage(file: File) {
+export async function toModelImage(file: File) {
   if (!file.type.startsWith("image/")) throw new Error("Meter scan needs a photo (JPG / PNG)");
   if (file.size > MAX_UPLOAD_BYTES) throw new Error("Photo must be under 15 MB");
   const output = await sharp(Buffer.from(await file.arrayBuffer()), { failOn: "none" })
@@ -88,7 +88,7 @@ async function toModelImage(file: File) {
   return output.toString("base64");
 }
 
-async function loadMeterTypes() {
+export async function loadMeterTypes() {
   const rows = await getDb()
     .select({ value: masterValues.value })
     .from(masterValues)
@@ -96,7 +96,7 @@ async function loadMeterTypes() {
   return rows.map((row) => row.value);
 }
 
-async function readWith(
+export async function readWith(
   model: typeof FAST_MODEL | typeof CAREFUL_MODEL,
   image: string,
   meterTypes: string[],
@@ -136,6 +136,10 @@ async function readWith(
     inputTokens: response.usage.input_tokens,
     outputTokens: response.usage.output_tokens,
   });
+  if (response.parsed_output) {
+    const { meterNo, meterNoConfidence, reading, readingConfidence, meterType, notes } = response.parsed_output;
+    console.info("[meter-scan] read", { model: response.model, meterNo, meterNoConfidence, reading, readingConfidence, meterType, notes });
+  }
   if (response.stop_reason === "refusal") throw new Error("Couldn't read this photo - please type the values in");
   if (!response.parsed_output) throw new Error("Couldn't read this photo - try again with the meter face filling the frame");
   return response.parsed_output;
