@@ -34,7 +34,9 @@ export const UPLOAD_IMAGE_MAX_WIDTH = Number(process.env.UPLOAD_IMAGE_MAX_WIDTH 
 export const UPLOAD_IMAGE_MAX_HEIGHT = Number(process.env.UPLOAD_IMAGE_MAX_HEIGHT || 1600);
 export const UPLOAD_IMAGE_QUALITY = Number(process.env.UPLOAD_IMAGE_QUALITY || 78);
 export const UPLOAD_KEEP_ORIGINAL = process.env.UPLOAD_KEEP_ORIGINAL !== "false";
-export const GHOSTSCRIPT_BIN = process.env.GHOSTSCRIPT_BIN;
+/** Ghostscript for PDF compression: the env path, else `gs` / `gswin64c` on PATH. Unset = PDFs stored as-is. */
+export const GHOSTSCRIPT_BIN =
+  process.env.GHOSTSCRIPT_BIN || Bun.which("gs") || Bun.which("gswin64c") || undefined;
 
 export const UPLOAD_MAX_FILE_SIZE_MB = Number(process.env.UPLOAD_MAX_FILE_SIZE_MB || 20);
 export const UPLOAD_ALLOWED_MIME_TYPES = (
