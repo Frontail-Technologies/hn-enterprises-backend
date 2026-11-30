@@ -1,5 +1,8 @@
 import { Elysia, t } from "elysia";
 import { auth } from "@plugins";
+import type { AuthTokenPayload } from "@types";
+import { errorMessage, ok, statusFromError } from "@utils";
+import { meterScanService } from "./meter-scan.service";
 import { customersController, customersBulkController } from "./customers.controller";
 import {
   createCustomerBodySchema,
@@ -19,6 +22,22 @@ import { bulkDeleteBodySchema, bulkRemarkBodySchema, bulkUpdateBodySchema } from
 
 export const customersRoutes = new Elysia({ prefix: "/customers" })
   .use(auth)
+  // AI meter scan: photo -> meter no / reading / type / regulator no, for the user to confirm.
+  .post(
+    "/meter-scan",
+    async ({ body, currentUser, set }) => {
+      try {
+        const values = (body ?? {}) as Record<string, unknown>;
+        if (!(values.file instanceof File)) throw new Error("Photo is required");
+        const customerId = typeof values.customerId === "string" && values.customerId ? values.customerId : undefined;
+        return ok(await meterScanService.scan(values.file, customerId, currentUser as AuthTokenPayload));
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Couldn't scan the meter - please type the values in") };
+      }
+    },
+    { requireAuth: true },
+  )
   .get("/", ({ query, currentUser, set }) => customersController.list({ query, currentUser, set }), {
     query: customerListQuerySchema,
     requireAuth: true,
