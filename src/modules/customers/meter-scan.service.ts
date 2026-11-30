@@ -26,7 +26,8 @@ export const MeterReadSchema = z.object({
   isGasMeter: z.boolean().describe("true when the photo shows a gas meter or its label"),
   meterNo: z.string().describe('Meter serial number, spaces removed, e.g. "7ELS2539812099". "" when not readable.'),
   meterNoConfidence: Confidence,
-  reading: z.string().describe('Counter reading in whole cubic metres: only the black / white wheels before the red ones, digits only, leading zeros kept, e.g. "00439". "" when not readable.'),
+  reading: z.string().describe('The black / white counter wheels (whole cubic metres), digits only, leading zeros kept, e.g. "00439". "" when not readable.'),
+  readingRed: z.string().describe('The red counter wheels after them (litres), digits only, e.g. "037". "" when the meter has none or they are not readable.'),
   readingConfidence: Confidence,
   meterType: z.string().describe('Meter size, exactly one of the allowed types given, e.g. "G4". "" when not printed or not in the list.'),
   regulatorNo: z.string().describe('Serial number of the gas regulator if one is visible in the photo, spaces removed. "" otherwise.'),
@@ -39,7 +40,7 @@ const SYSTEM_PROMPT = `You read photos of domestic / commercial PNG gas meters i
 
 Meter number (serial): the meter's own serial, usually near "S/N", "Sr. No.", "Meter No.", or printed under / beside a barcode or QR code (smart meters often have only that), sometimes in groups ("7 ELS25 3981 2099") - join the groups without spaces. It can mix letters and digits (e.g. "70726D74231108DA"). It is not the year of manufacture, the approval / type-approval code (e.g. "DE-07-MI002-PTB001", "NO-4701BM0443"), a standard (e.g. "EN 1359"), Qmax / Qmin, pressure or the pulse value.
 
-Reading: the counter wheels. Return only the whole cubic metres - the black (or white-on-black) digits before the red digits / decimal mark; never the red litre digits. Keep leading zeros. If a wheel is between two digits, use the lower digit and lower the confidence.
+Reading: the counter wheels, in two parts - "reading" = the black (or white-on-black) wheels before the red ones / decimal mark (whole m3), "readingRed" = the red wheels after them. Keep leading zeros. If a wheel is between two digits, use the lower digit and lower the confidence.
 
 Meter type: the size printed on the meter (G1.6, G2.5, G4, G6 ...), returned exactly as written in the allowed list. "BK-G4M" means G4.
 
@@ -145,10 +146,19 @@ export async function readWith(
   return response.parsed_output;
 }
 
-/** Clean what the model returned: digits-only reading, no spaces, type only from the list. */
+/** The app's reading box: 8 wheels (5 black + 3 red). */
+const READING_DIGITS = 8;
+
+/**
+ * Clean what the model returned: the reading as the whole counter (black +
+ * red wheels, as the app's 8-digit box shows it), no spaces, type only from the list.
+ */
 export function cleanMeterRead(read: MeterRead, meterTypes: string[]) {
   const code = (value: string) => value.toUpperCase().replace(/[^A-Z0-9/-]/g, "");
-  const reading = read.reading.replace(/\D/g, "");
+  const black = read.reading.replace(/\D/g, "");
+  const red = read.readingRed.replace(/\D/g, "");
+  // Unreadable red wheels count as 0 litres so the black digits stay in their places.
+  const reading = black ? (black + (red || "0".repeat(Math.max(READING_DIGITS - black.length, 0)))).slice(0, READING_DIGITS) : "";
   const type = meterTypes.find((item) => item.toLowerCase().replace(/\s/g, "") === read.meterType.toLowerCase().replace(/\s/g, ""));
   return {
     isGasMeter: read.isGasMeter,

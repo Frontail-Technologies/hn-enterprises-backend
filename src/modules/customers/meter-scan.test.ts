@@ -6,6 +6,7 @@ const read = (over: Partial<MeterRead> = {}): MeterRead => ({
   meterNo: "7 ELS25 3981 2099",
   meterNoConfidence: "high",
   reading: "43922",
+  readingRed: "037",
   readingConfidence: "high",
   meterType: "g4",
   regulatorNo: "",
@@ -18,7 +19,9 @@ describe("meter scan result cleaning", () => {
   it("joins the serial, keeps reading digits, maps the type to the master value", () => {
     const result = cleanMeterRead(read({ reading: "0043 9" }), ["G1.6", "G2.5", "G4"]);
     expect(result.meterNo).toBe("7ELS2539812099");
-    expect(result.reading).toBe("00439");
+    expect(result.reading).toBe("00439037");
+    expect(cleanMeterRead(read({ reading: "00439", readingRed: "" }), []).reading).toBe("00439000");
+    expect(cleanMeterRead(read({ reading: "", readingRed: "12" }), []).reading).toBe("");
     expect(result.meterType).toBe("G4");
     expect(result.confidence.regulatorNo).toBe("low");
   });
