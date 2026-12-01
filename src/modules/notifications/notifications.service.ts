@@ -54,8 +54,19 @@ export const notificationsService = {
   },
 };
 
+/**
+ * Recently registered tokens. Older app builds re-register in a tight loop
+ * (fixed in the app); the same user + token within this window is answered
+ * from memory so the loop costs no database writes.
+ */
+const RECENT_REGISTRATION_MS = 10 * 60 * 1000;
+const recentRegistrations = new Map<string, { userId: string; at: number; row: typeof pushTokens.$inferSelect }>();
+
 export const pushTokensService = {
   async register(userId: string, input: RegisterPushTokenBody) {
+    const recent = recentRegistrations.get(input.token);
+    if (recent && recent.userId === userId && Date.now() - recent.at < RECENT_REGISTRATION_MS) return recent.row;
+
     const db = getDb();
     const [row] = await db
       .insert(pushTokens)
@@ -67,10 +78,13 @@ export const pushTokensService = {
       .returning();
 
     if (!row) throw new Error("Unable to register push token");
+    if (recentRegistrations.size > 5000) recentRegistrations.clear();
+    recentRegistrations.set(input.token, { userId, at: Date.now(), row });
     return row;
   },
 
   async remove(userId: string, input: RegisterPushTokenBody) {
+    recentRegistrations.delete(input.token);
     const db = getDb();
     await db
       .delete(pushTokens)
