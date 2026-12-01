@@ -87,7 +87,8 @@ const createCustomerFieldsSchema = t.Composite([
 /** Mobile "Add customer": the basics a supervisor knows at the door. */
 export const fieldCustomerBodySchema = t.Object({
   projectId: t.String({ minLength: 1 }),
-  trBpNumber: t.String({ minLength: 1, maxLength: 60 }),
+  /** Empty: a temporary ID (TEMP-APP-...) is given, to be replaced with the real BP / TR later. */
+  trBpNumber: t.Optional(t.String({ maxLength: 60 })),
   customerName: t.String({ minLength: 1, maxLength: 200 }),
   mobileNumber: t.Optional(t.String({ maxLength: 20 })),
   fullAddress: t.Optional(t.String({ maxLength: 500 })),

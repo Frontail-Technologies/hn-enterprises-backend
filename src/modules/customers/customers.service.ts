@@ -152,6 +152,20 @@ async function getPlumberNameOrThrow(plumberId: string) {
 
 type CustomerViewer = Pick<AuthTokenPayload, "id" | "role"> | null | undefined;
 
+/** A free temporary BP / TR for a customer added in the app without one: TEMP-APP-7F3A2C. */
+async function newTempTrBp() {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = `TEMP-APP-${crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+    const [taken] = await getDb()
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.normalizedTrBpNumber, normalizeKey(candidate)))
+      .limit(1);
+    if (!taken) return candidate;
+  }
+  throw new Error("Couldn't create a temporary ID - please try again");
+}
+
 /**
  * Supervisor guard for a customer write that may set plumberId/projectId:
  * the plumber must be on one of their projects (only checked when it actually
@@ -581,10 +595,10 @@ export const customersService = {
     if (isProjectScoped(currentUser)) await assertProjectAccess(currentUser, input.projectId);
     if (input.plumberId && isProjectScoped(currentUser)) await assertPlumberAccess(currentUser, input.plumberId);
 
-    const trBpNumber = input.trBpNumber.trim();
     const customerName = input.customerName.trim();
-    if (!trBpNumber) throw new Error("BP / TR number is required");
     if (!customerName) throw new Error("Customer name is required");
+    // No BP / TR yet: a temporary ID, like imports give (replaced later from the admin panel).
+    const trBpNumber = input.trBpNumber?.trim() || (await newTempTrBp());
     const [existing] = await getDb()
       .select({ id: customers.id, name: customers.customerName })
       .from(customers)
@@ -1069,6 +1083,26 @@ export const customersService = {
 
   async delete(id: string, userId: string, options: CustomerDeleteOptions = {}) {
     return customersDeletionService.execute(id, userId, options);
+  },
+
+  /**
+   * Delete from the app: a supervisor may delete only a customer they added
+   * themselves (admins any). It goes to the Recycle Bin like an admin delete;
+   * expenses and material entries are kept.
+   */
+  async deleteFromField(id: string, currentUser: AuthTokenPayload) {
+    await assertCustomerAccess(currentUser, id);
+    const [row] = await getDb()
+      .select({ createdBy: customers.createdBy })
+      .from(customers)
+      .where(eq(customers.id, id))
+      .limit(1);
+    if (!row) throw new Error("Customer not found");
+    const isAdmin = currentUser.role === "admin" || currentUser.role === "super_admin";
+    if (!isAdmin && row.createdBy !== currentUser.id) {
+      throw new Error("You can only delete customers you added - ask the office to delete this one");
+    }
+    return customersDeletionService.execute(id, currentUser.id, {});
   },
 
   async listLmcPipeRecords(customerId: string, currentUser?: CustomerViewer) {

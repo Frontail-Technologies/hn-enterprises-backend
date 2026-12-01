@@ -77,6 +77,19 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     ({ currentUser, set }) => customersController.resetColumns({ currentUser, set }),
     { requireAuth: true },
   )
+  // Mobile app: delete a customer you added (admins: any). Goes to the Recycle Bin.
+  .delete(
+    "/:id/field",
+    async ({ params, currentUser, set }) => {
+      try {
+        return ok(await customersService.deleteFromField(params.id, currentUser as AuthTokenPayload), "Customer deleted");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to delete the customer") };
+      }
+    },
+    { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin", "supervisor"] },
+  )
   // Mobile app: supervisors add a customer to one of their projects.
   .post(
     "/field",
