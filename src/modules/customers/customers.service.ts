@@ -152,6 +152,29 @@ async function getPlumberNameOrThrow(plumberId: string) {
 
 type CustomerViewer = Pick<AuthTokenPayload, "id" | "role"> | null | undefined;
 
+/**
+ * Furthest stage a customer has reached, in work order, for colour-coding
+ * lists: billed > converted > commissioned > gc > gi > survey > not_started.
+ */
+export const CUSTOMER_STAGES = ["billed", "converted", "commissioned", "gc", "gi", "survey"] as const;
+const STAGE_CONDITION_KEYS: Record<(typeof CUSTOMER_STAGES)[number], string[]> = {
+  billed: ["conversion-bill-done"],
+  converted: ["conversion-done"],
+  commissioned: ["commissioning"],
+  gc: ["gc-done", "laying-done"],
+  gi: ["gi-done"],
+  survey: ["survey-done"],
+};
+function customerStageSql() {
+  const whens = CUSTOMER_STAGES.map((stage) => {
+    const conditions = STAGE_CONDITION_KEYS[stage]
+      .map((key) => customerStatCondition(key))
+      .filter((condition): condition is NonNullable<typeof condition> => Boolean(condition));
+    return sql`WHEN ${sql.join(conditions, sql` OR `)} THEN ${stage}`;
+  });
+  return sql<string>`CASE ${sql.join(whens, sql` `)} ELSE 'not_started' END`;
+}
+
 /** A free temporary BP / TR for a customer added in the app without one: TEMP-APP-7F3A2C. */
 async function newTempTrBp() {
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -314,6 +337,8 @@ export const customersService = {
         // importedSource) is unused by every client but was sent three times
         // per customer (customer, project, site) - the bulk of a 100-row page.
         columns: { importedFields: false },
+        // Furthest work stage, for the coloured rows in both apps.
+        extras: { stage: customerStageSql().as("stage") },
         with: {
           project: { columns: { importedSource: false } },
           site: { columns: { importedSource: false } },
