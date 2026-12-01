@@ -3,6 +3,8 @@ import { auth } from "@plugins";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
 import { meterScanService } from "./meter-scan.service";
+import { customersService } from "./customers.service";
+import { fieldCustomerBodySchema } from "./customers.schema";
 import { customersController, customersBulkController } from "./customers.controller";
 import {
   createCustomerBodySchema,
@@ -74,6 +76,21 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     "/columns",
     ({ currentUser, set }) => customersController.resetColumns({ currentUser, set }),
     { requireAuth: true },
+  )
+  // Mobile app: supervisors add a customer to one of their projects.
+  .post(
+    "/field",
+    async ({ body, currentUser, set }) => {
+      try {
+        const customer = await customersService.createFromField(body, currentUser as AuthTokenPayload);
+        set.status = 201;
+        return ok(customer, "Customer added");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to add the customer") };
+      }
+    },
+    { body: fieldCustomerBodySchema, requireRole: ["super_admin", "admin", "supervisor"] },
   )
   .post(
     "/",

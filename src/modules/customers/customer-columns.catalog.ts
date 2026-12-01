@@ -147,6 +147,7 @@ export const CUSTOMER_COLUMN_CATALOG: CustomerColumnCatalogEntry[] = [
   { key: "lmcCompletedBy", label: "LMC Completed By", group: "Completion Audit", type: "text", width: 160, defaultVisible: false },
   { key: "mdpeCompletedOn", label: "MDPE Completed On", group: "Completion Audit", type: "date", width: 160, defaultVisible: false },
   { key: "mdpeCompletedBy", label: "MDPE Completed By", group: "Completion Audit", type: "text", width: 160, defaultVisible: false },
+  { key: "createdBy", label: "Added By", group: "Audit", type: "text", width: 160 },
   { key: "createdAt", label: "Created On", group: "Audit", type: "date", width: 150, defaultVisible: false },
   { key: "updatedAt", label: "Updated On", group: "Audit", type: "date", width: 150, defaultVisible: false },
 ];

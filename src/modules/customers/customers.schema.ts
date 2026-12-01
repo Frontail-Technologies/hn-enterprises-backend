@@ -84,6 +84,22 @@ const createCustomerFieldsSchema = t.Composite([
   customerJsonSectionsSchema,
 ]);
 
+/** Mobile "Add customer": the basics a supervisor knows at the door. */
+export const fieldCustomerBodySchema = t.Object({
+  projectId: t.String({ minLength: 1 }),
+  trBpNumber: t.String({ minLength: 1, maxLength: 60 }),
+  customerName: t.String({ minLength: 1, maxLength: 200 }),
+  mobileNumber: t.Optional(t.String({ maxLength: 20 })),
+  fullAddress: t.Optional(t.String({ maxLength: 500 })),
+  connectionType: t.Optional(t.String()),
+  houseType: t.Optional(t.String()),
+  scheme: t.Optional(t.String()),
+  plumberId: t.Optional(t.String()),
+  latitude: t.Optional(t.Number({ minimum: -90, maximum: 90 })),
+  longitude: t.Optional(t.Number({ minimum: -180, maximum: 180 })),
+});
+export type FieldCustomerBody = typeof fieldCustomerBodySchema.static;
+
 export const createCustomerBodySchema = t.Object({
   ...createCustomerFieldsSchema.properties,
   files: t.Optional(t.Files()),

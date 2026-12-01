@@ -185,6 +185,7 @@ export const CUSTOMER_COLUMN_GETTERS: Record<string, CustomerColumnGetter> = {
   lmcCompletedBy: (r, _n, ctx) => resolveSectionCompletion(r.lmcPipelineWork, ctx.resolveUser).completedBy,
   mdpeCompletedOn: (r, _n, ctx) => dateOf(resolveSectionCompletion(r.mdpeFittings, ctx.resolveUser).completedOn),
   mdpeCompletedBy: (r, _n, ctx) => resolveSectionCompletion(r.mdpeFittings, ctx.resolveUser).completedBy,
+  createdBy: (r, _n, ctx) => (r.createdBy ? ctx.resolveUser(r.createdBy) : ""),
   createdAt: (r) => dateOf(r.createdAt),
   updatedAt: (r) => dateOf(r.updatedAt),
 };

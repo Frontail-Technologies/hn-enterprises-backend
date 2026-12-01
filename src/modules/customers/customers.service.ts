@@ -30,6 +30,7 @@ import {
   type CustomerFilterColumnKey,
 } from "./customer-filter-columns";
 import type { AuthTokenPayload } from "@types";
+import type { FieldCustomerBody } from "./customers.schema";
 import type {
   CreateCustomerBody,
   CreateCustomerNoteBody,
@@ -315,6 +316,7 @@ export const customersService = {
     const resolveUserName = (id: string | null | undefined) => (id ? (userNames.get(id) ?? "Deleted user") : null);
     const rowsWithCompletionAudit = rows.map((row) => ({
       ...row,
+      createdByName: resolveUserName(row.createdBy),
       completionAudit: buildCustomerCompletionAudit(row, resolveUserName),
     }));
 
@@ -411,8 +413,17 @@ export const customersService = {
   async get(id: string, currentUser?: CustomerViewer) {
     await assertCustomerAccess(currentUser, id);
     const customer = await getCustomerOrThrow(id);
+    const [creator] = customer.createdBy
+      ? await getDb()
+          .select({ name: users.name, role: users.role })
+          .from(users)
+          .where(eq(users.id, customer.createdBy))
+          .limit(1)
+      : [];
     return {
       ...customer,
+      createdByName: customer.createdBy ? (creator?.name ?? "Deleted user") : null,
+      createdByRole: creator?.role ?? null,
       sectionCompletion: evaluateCustomerCompletion(customer, customer.lmcPipeRecords),
       completionAudit: await buildCompletionAuditFor(customer),
     };
@@ -503,7 +514,7 @@ export const customersService = {
 
   async create(input: CreateCustomerBody, userId: string, currentUser?: CustomerViewer) {
     const db = getDb();
-    const plumberName = await getPlumberNameOrThrow(input.plumberId);
+    const plumberName = input.plumberId ? await getPlumberNameOrThrow(input.plumberId) : null;
 
     const jsonSections: Record<string, Record<string, unknown>> = {};
     for (const key of JSON_SECTION_KEYS) {
@@ -559,6 +570,46 @@ export const customersService = {
     await syncCustomerPlumberMembership(currentUser ?? { id: userId, role: "admin" }, customer);
 
     return customer;
+  },
+
+  /**
+   * Add a customer from the mobile app. Supervisors may add only to a project
+   * they are a member of; the creator is recorded (shown to admins as "Added by").
+   */
+  async createFromField(input: FieldCustomerBody, currentUser: AuthTokenPayload) {
+    if (!permissionService.canModifyCustomer(currentUser)) throw new Error("Not authorized to add customers");
+    if (isProjectScoped(currentUser)) await assertProjectAccess(currentUser, input.projectId);
+    if (input.plumberId && isProjectScoped(currentUser)) await assertPlumberAccess(currentUser, input.plumberId);
+
+    const trBpNumber = input.trBpNumber.trim();
+    const customerName = input.customerName.trim();
+    if (!trBpNumber) throw new Error("BP / TR number is required");
+    if (!customerName) throw new Error("Customer name is required");
+    const [existing] = await getDb()
+      .select({ id: customers.id, name: customers.customerName })
+      .from(customers)
+      .where(eq(customers.normalizedTrBpNumber, normalizeKey(trBpNumber)))
+      .limit(1);
+    if (existing) throw new Error(`A customer with BP / TR ${trBpNumber} already exists (${existing.name})`);
+
+    const survey =
+      input.latitude != null && input.longitude != null ? { latitude: input.latitude, longitude: input.longitude } : undefined;
+    return this.create(
+      {
+        projectId: input.projectId,
+        trBpNumber,
+        customerName,
+        mobileNumber: input.mobileNumber?.trim() || undefined,
+        fullAddress: input.fullAddress?.trim() || undefined,
+        connectionType: input.connectionType || undefined,
+        houseType: input.houseType || undefined,
+        scheme: input.scheme || undefined,
+        plumberId: input.plumberId || "",
+        ...(survey ? { survey } : {}),
+      } as CreateCustomerBody,
+      currentUser.id,
+      currentUser,
+    );
   },
 
   async update(id: string, input: UpdateCustomerBody, currentUser: AuthTokenPayload) {
