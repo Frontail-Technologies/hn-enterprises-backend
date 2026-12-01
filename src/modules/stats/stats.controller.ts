@@ -6,9 +6,17 @@ import { dashboardStatsService } from "./dashboard-stats.service";
 import { accessibleProjectIds } from "@modules/projects/project-access.service";
 
 export const statsController = {
-  async getSummary({ currentUser, set }: { currentUser: AuthTokenPayload | null; set: SetContext }) {
+  async getSummary({
+    query,
+    currentUser,
+    set,
+  }: {
+    query?: { projectId?: string };
+    currentUser: AuthTokenPayload | null;
+    set: SetContext;
+  }) {
     try {
-      return ok(await statsService.getSummary(currentUser));
+      return ok(await statsService.getSummary(currentUser, query?.projectId || undefined));
     } catch (error) {
       set.status = statusFromError(error);
       return { success: false, message: errorMessage(error, "Unable to load stats summary") };
@@ -48,7 +56,7 @@ export const statsController = {
     set,
   }: {
     params: { type: string };
-    query: { page?: string; limit?: string };
+    query: { page?: string; limit?: string; projectId?: string };
     currentUser: AuthTokenPayload | null;
     set: SetContext;
   }) {

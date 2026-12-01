@@ -386,10 +386,20 @@ function buildDetailRow(
 
 const COMPLAINT_BASED_STAT_IDS = new Set<SupervisorStatId>(["complaint-customer", "customer-resolve"]);
 
+/**
+ * One project's stats (the app's project filter): only when the user can see
+ * that project; otherwise an empty scope, never someone else's numbers.
+ */
+function narrowToProject(projectIds: string[] | null, projectId?: string): string[] | null {
+  if (!projectId) return projectIds;
+  if (projectIds === null) return [projectId];
+  return projectIds.includes(projectId) ? [projectId] : [];
+}
+
 export const statsService = {
-  async getSummary(currentUser: AuthTokenPayload | null): Promise<SupervisorStat[]> {
+  async getSummary(currentUser: AuthTokenPayload | null, projectId?: string): Promise<SupervisorStat[]> {
     const db = getDb();
-    const projectIds = await accessibleProjectIds(currentUser);
+    const projectIds = narrowToProject(await accessibleProjectIds(currentUser), projectId);
     const projectScope = inProjects(customers.projectId, projectIds);
 
     const filters = CUSTOMER_STAT_ENTRIES.map(([mobileId, canonicalKey]) => {
@@ -426,9 +436,13 @@ export const statsService = {
     });
   },
 
-  async getDetails(type: string, query: { page?: string; limit?: string } = {}, currentUser: AuthTokenPayload | null = null) {
+  async getDetails(
+    type: string,
+    query: { page?: string; limit?: string; projectId?: string } = {},
+    currentUser: AuthTokenPayload | null = null,
+  ) {
     if (!isStatId(type)) throw new Error("Stat not found");
-    const projectIds = await accessibleProjectIds(currentUser);
+    const projectIds = narrowToProject(await accessibleProjectIds(currentUser), query.projectId);
 
     let allRows: SupervisorStatDetailRow[];
 

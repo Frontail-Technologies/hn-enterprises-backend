@@ -5,9 +5,12 @@ import { statDetailParamsSchema, statDetailQuerySchema } from "./stats.schema";
 
 export const statsRoutes = new Elysia({ prefix: "/stats" })
   .use(auth)
-  .get("/summary", ({ currentUser, set }) => statsController.getSummary({ currentUser, set }), {
-    requireAuth: true,
-  })
+  .get(
+    "/summary",
+    ({ query, currentUser, set }) =>
+      statsController.getSummary({ query: query as { projectId?: string }, currentUser, set }),
+    { requireAuth: true },
+  )
   .get(
     "/admin-summary",
     ({ query, currentUser, set }) =>
