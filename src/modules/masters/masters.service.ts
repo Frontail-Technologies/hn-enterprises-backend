@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { customFieldDefinitions, holidays, masterValues } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
@@ -38,7 +38,8 @@ export const masterValuesService = {
     const db = getDb();
     const searchPattern = toSearchPattern(query.search);
     const conditions = [
-      query.category ? eq(masterValues.category, query.category) : undefined,
+      // Compared as text: a category added in code but not migrated yet just lists nothing.
+      query.category ? sql`${masterValues.category}::text = ${query.category}` : undefined,
       query.status ? eq(masterValues.status, query.status) : undefined,
       searchPattern
         ? or(ilike(masterValues.value, searchPattern), ilike(masterValues.description, searchPattern))

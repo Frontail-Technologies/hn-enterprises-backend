@@ -51,4 +51,8 @@ export const MASTER_VALUES_SEED: Record<MasterValueCategory, string[]> = {
   meter_types: ["G1.6", "G2.5", "G4", "G6"],
   // Regulator outlet pressure: 21 mbar to the home, 100 mbar from a service regulator.
   regulator_pressures: ["21 mbar", "100 mbar"],
+  // Survey "Site Conditions" choices (each also has "Other" in the apps).
+  meter_placements: ["Outside Wall", "Kitchen", "Balcony", "Staircase / Lobby", "Terrace"],
+  pipeline_routes: ["External Wall (Riser)", "Along Compound Wall", "Underground", "Terrace"],
+  survey_reasons: ["Customer Not Available", "Customer Refused", "Site Not Ready", "NOC / Permission Pending", "Technical Issue"],
 };

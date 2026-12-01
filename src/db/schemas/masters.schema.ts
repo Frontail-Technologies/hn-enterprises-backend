@@ -22,6 +22,9 @@ export const masterValueCategoryEnum = pgEnum("master_value_category", [
   "meter_types",
   "project_types",
   "regulator_pressures",
+  "meter_placements",
+  "pipeline_routes",
+  "survey_reasons",
 ]);
 
 export const masterValueStatusEnum = pgEnum("master_value_status", ["active", "inactive"]);
