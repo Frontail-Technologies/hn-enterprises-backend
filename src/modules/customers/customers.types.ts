@@ -20,6 +20,8 @@ export type CustomerListQuery = {
   projectId?: string;
   siteId?: string;
   statKey?: string;
+  /** Furthest work stage (not_started / survey / gi / gc / commissioned / converted / billed). */
+  stage?: string;
   city?: string;
   month?: number | string;
   year?: number | string;
@@ -40,6 +42,8 @@ export type CustomerFilterOptionsQuery = {
   projectId?: string;
   siteId?: string;
   statKey?: string;
+  /** Furthest work stage (not_started / survey / gi / gc / commissioned / converted / billed). */
+  stage?: string;
   city?: string;
   month?: number | string;
   year?: number | string;

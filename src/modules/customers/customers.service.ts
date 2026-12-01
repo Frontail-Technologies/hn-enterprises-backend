@@ -256,7 +256,7 @@ export function getStatKeyCondition(statKey: string) {
 
 type CustomerScopeQuery = Pick<
   CustomerListQuery,
-  "ids" | "projectId" | "siteId" | "status" | "city" | "search" | "statKey" | "month" | "year" | "columnFilters" | "tempIds"
+  "ids" | "projectId" | "siteId" | "status" | "city" | "search" | "statKey" | "stage" | "month" | "year" | "columnFilters" | "tempIds"
 >;
 
 /**
@@ -291,6 +291,7 @@ function buildCustomerScopeConditions(
       : undefined,
     query.tempIds === "true" ? sql`${customers.normalizedTrBpNumber} LIKE 'temp-%'` : undefined,
     query.statKey ? getStatKeyCondition(query.statKey) : undefined,
+    query.stage ? sql`(${customerStageSql()}) = ${query.stage}` : undefined,
     query.statKey
       ? customerStatDateCondition(query.statKey, Number(query.month) || undefined, Number(query.year) || undefined)
       : undefined,
