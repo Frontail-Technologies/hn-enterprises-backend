@@ -3,7 +3,7 @@ import { getDb } from "@db";
 import { billPayments, bills, projects } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
-import { buildPaginationMeta, cleanObject, parsePagination, toSearchPattern } from "@utils";
+import { buildPaginationMeta, cleanObject, parsePagination, round, toSearchPattern } from "@utils";
 import type {
   BillListQuery,
   BillPaymentStatus,
@@ -31,7 +31,7 @@ const n = (value: string | undefined) => Number(value ?? 0);
 export function netPayable(bill: BillMoney) {
   const bgHeld = n(bill.bankGuarantee) - n(bill.bgReleased);
   const holdHeld = n(bill.holdAmount) - n(bill.holdReleased);
-  return n(bill.totalAmount) + n(bill.tax) - n(bill.tdsIncome) - n(bill.tdsGst) - n(bill.prs) - bgHeld - holdHeld;
+  return round(n(bill.totalAmount) + n(bill.tax) - n(bill.tdsIncome) - n(bill.tdsGst) - n(bill.prs) - bgHeld - holdHeld);
 }
 
 /** Same as netPayable, in SQL (for sums). */
@@ -43,19 +43,19 @@ function withPendingAmount<T extends BillMoney>(bill: T) {
   return {
     ...bill,
     netPayable: net,
-    pendingAmount: net - n(bill.paidAmount),
-    bgHeld: n(bill.bankGuarantee) - n(bill.bgReleased),
-    holdHeld: n(bill.holdAmount) - n(bill.holdReleased),
+    pendingAmount: round(net - n(bill.paidAmount)),
+    bgHeld: round(n(bill.bankGuarantee) - n(bill.bgReleased)),
+    holdHeld: round(n(bill.holdAmount) - n(bill.holdReleased)),
   };
 }
 
 function deductionValues(input: { tdsIncome?: number; tdsGst?: number; prs?: number; bankGuarantee?: number; holdAmount?: number }) {
   return {
-    ...(input.tdsIncome != null ? { tdsIncome: String(input.tdsIncome) } : {}),
-    ...(input.tdsGst != null ? { tdsGst: String(input.tdsGst) } : {}),
-    ...(input.prs != null ? { prs: String(input.prs) } : {}),
-    ...(input.bankGuarantee != null ? { bankGuarantee: String(input.bankGuarantee) } : {}),
-    ...(input.holdAmount != null ? { holdAmount: String(input.holdAmount) } : {}),
+    ...(input.tdsIncome != null ? { tdsIncome: String(round(input.tdsIncome)) } : {}),
+    ...(input.tdsGst != null ? { tdsGst: String(round(input.tdsGst)) } : {}),
+    ...(input.prs != null ? { prs: String(round(input.prs)) } : {}),
+    ...(input.bankGuarantee != null ? { bankGuarantee: String(round(input.bankGuarantee)) } : {}),
+    ...(input.holdAmount != null ? { holdAmount: String(round(input.holdAmount)) } : {}),
   };
 }
 
@@ -155,8 +155,8 @@ export const billsService = {
         billType: input.billingType ?? "standard",
         billDate: input.billDate ? new Date(input.billDate) : null,
         dueDate: input.dueDate ? new Date(input.dueDate) : null,
-        totalAmount: String(input.totalAmount),
-        tax: String(input.tax ?? 0),
+        totalAmount: String(round(input.totalAmount)),
+        tax: String(round(input.tax ?? 0)),
         ...deductionValues(input),
         status: input.status ?? "draft",
         remarks: input.remarks || null,
@@ -179,8 +179,8 @@ export const billsService = {
       billNumber: input.billNumber,
       billDate: input.billDate ? new Date(input.billDate) : undefined,
       dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
-      totalAmount: input.totalAmount != null ? String(input.totalAmount) : undefined,
-      tax: input.tax != null ? String(input.tax) : undefined,
+      totalAmount: input.totalAmount != null ? String(round(input.totalAmount)) : undefined,
+      tax: input.tax != null ? String(round(input.tax)) : undefined,
       status: input.status,
       remarks: input.remarks,
     });
@@ -231,7 +231,7 @@ export const billsService = {
 
       const totalPayable = netPayable(bill);
       const currentPaid = Number(bill.paidAmount);
-      const newPayment = Number(input.amount);
+      const newPayment = round(Number(input.amount));
 
       if (currentPaid + newPayment > totalPayable) {
         throw new Error(`Payment of ${newPayment} exceeds the remaining balance of ${totalPayable - currentPaid}`);
@@ -241,7 +241,7 @@ export const billsService = {
         .insert(billPayments)
         .values({
           billId,
-          amount: String(input.amount),
+          amount: String(newPayment),
           paymentDate: new Date(input.paymentDate),
           mode: input.mode,
           referenceNumber: input.referenceNumber?.trim() || null,
@@ -256,7 +256,7 @@ export const billsService = {
       const [updatedBill] = await tx
         .update(bills)
         .set({
-          paidAmount: sql`${bills.paidAmount} + ${input.amount}`,
+          paidAmount: sql`${bills.paidAmount} + ${newPayment}`,
           updatedBy: userId,
           updatedAt: new Date(),
         })

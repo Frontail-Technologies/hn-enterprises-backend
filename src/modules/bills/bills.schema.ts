@@ -26,8 +26,8 @@ export const createBillBodySchema = t.Object({
   billNumber: t.String({ minLength: 1 }),
   billDate: t.Optional(t.String()),
   dueDate: t.Optional(t.String()),
-  totalAmount: t.Number(),
-  tax: t.Optional(t.Number()),
+  totalAmount: t.Number({ exclusiveMinimum: 0 }),
+  tax: t.Optional(t.Number({ minimum: 0 })),
   tdsIncome: t.Optional(t.Number({ minimum: 0 })),
   tdsGst: t.Optional(t.Number({ minimum: 0 })),
   prs: t.Optional(t.Number({ minimum: 0 })),
@@ -43,7 +43,7 @@ export const createBillBodySchema = t.Object({
 export const updateBillBodySchema = t.Partial(createBillBodySchema);
 
 export const createBillPaymentBodySchema = t.Object({
-  amount: t.Number(),
+  amount: t.Number({ exclusiveMinimum: 0 }),
   paymentDate: t.String({ minLength: 1 }),
   mode: t.String({ minLength: 1 }),
   referenceNumber: t.Optional(t.String({ maxLength: 200 })),
