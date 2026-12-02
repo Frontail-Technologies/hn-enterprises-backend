@@ -38,6 +38,7 @@ export type CreateBillPaymentBody = {
   amount: number;
   paymentDate: string;
   mode: PaymentMode;
+  referenceNumber?: string;
   status?: BillPaymentStatus;
   remarks?: string;
 };

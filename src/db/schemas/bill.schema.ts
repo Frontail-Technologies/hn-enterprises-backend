@@ -84,6 +84,7 @@ export const billPayments = pgTable(
     amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
     paymentDate: timestamp("payment_date", { withTimezone: true }).notNull(),
     mode: text("mode").notNull(),
+    referenceNumber: text("reference_number"),
     status: billPaymentStatusEnum("status").notNull().default("cleared"),
     receivedBy: uuid("received_by").references(() => users.id, { onDelete: "set null" }),
     remarks: text("remarks"),

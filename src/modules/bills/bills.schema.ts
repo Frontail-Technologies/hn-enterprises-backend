@@ -46,6 +46,7 @@ export const createBillPaymentBodySchema = t.Object({
   amount: t.Number(),
   paymentDate: t.String({ minLength: 1 }),
   mode: t.String({ minLength: 1 }),
+  referenceNumber: t.Optional(t.String({ maxLength: 200 })),
   status: t.Optional(billPaymentStatusSchema),
   remarks: t.Optional(t.String()),
 });

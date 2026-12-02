@@ -244,6 +244,7 @@ export const billsService = {
           amount: String(input.amount),
           paymentDate: new Date(input.paymentDate),
           mode: input.mode,
+          referenceNumber: input.referenceNumber?.trim() || null,
           status: input.status ?? "cleared",
           receivedBy: userId,
           remarks: input.remarks || null,
