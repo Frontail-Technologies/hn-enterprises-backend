@@ -20,6 +20,8 @@ export const billStatusEnum = pgEnum("bill_status", [
   "overdue",
 ]);
 
+export const billTypeEnum = pgEnum("bill_type", ["standard", "hn"]);
+
 export const billPaymentStatusEnum = pgEnum("bill_payment_status", [
   "pending",
   "cleared",
@@ -38,6 +40,7 @@ export const bills = pgTable(
       .references(() => projects.id, { onDelete: "restrict" }),
     billNumber: text("bill_number").notNull(),
     normalizedBillNumber: text("normalized_bill_number").notNull(),
+    billType: billTypeEnum("bill_type").notNull().default("standard"),
     billDate: timestamp("bill_date", { withTimezone: true }),
     dueDate: timestamp("due_date", { withTimezone: true }),
     totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).notNull(),
@@ -61,9 +64,11 @@ export const bills = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    normalizedBillNumberIdx: uniqueIndex("bills_normalized_bill_number_idx").on(
+    normalizedBillNumberIdx: uniqueIndex("bills_type_normalized_bill_number_idx").on(
+      table.billType,
       table.normalizedBillNumber,
     ),
+    typeIdx: index("bills_type_idx").on(table.billType),
     projectIdx: index("bills_project_idx").on(table.projectId),
     statusIdx: index("bills_status_idx").on(table.status),
   }),

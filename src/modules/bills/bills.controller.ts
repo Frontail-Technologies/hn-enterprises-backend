@@ -4,6 +4,7 @@ import { errorMessage, ok, paginated, statusFromError } from "@utils";
 import { billsService } from "./bills.service";
 import type {
   BillListQuery,
+  BillType,
   CreateBillBody,
   CreateBillPaymentBody,
   UpdateBillBody,
@@ -30,9 +31,9 @@ export const billsController = {
     }
   },
 
-  async get({ params, set }: { params: { id: string }; set: SetContext }) {
+  async get({ params, query, set }: { params: { id: string }; query: { billingType?: BillType }; set: SetContext }) {
     try {
-      const bill = await billsService.get(params.id);
+      const bill = await billsService.get(params.id, query.billingType ?? "standard");
       return ok(bill);
     } catch (error) {
       set.status = statusFromError(error);

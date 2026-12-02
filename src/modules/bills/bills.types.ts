@@ -1,6 +1,7 @@
-import type { BillAttachment, billPaymentStatusEnum, billStatusEnum } from "@db/schema";
+import type { BillAttachment, billPaymentStatusEnum, billStatusEnum, billTypeEnum } from "@db/schema";
 
 export type BillStatus = (typeof billStatusEnum.enumValues)[number];
+export type BillType = (typeof billTypeEnum.enumValues)[number];
 export type PaymentMode = string;
 export type BillPaymentStatus = (typeof billPaymentStatusEnum.enumValues)[number];
 
@@ -10,6 +11,7 @@ export type BillListQuery = {
   search?: string;
   projectId?: string;
   status?: BillStatus;
+  billingType?: BillType;
 };
 
 export type CreateBillBody = {
@@ -27,6 +29,7 @@ export type CreateBillBody = {
   status?: BillStatus;
   remarks?: string;
   attachments?: BillAttachment[];
+  billingType?: BillType;
 };
 
 export type UpdateBillBody = Partial<CreateBillBody>;

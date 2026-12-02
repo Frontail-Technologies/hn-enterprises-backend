@@ -1,8 +1,9 @@
 import { t } from "elysia";
-import { billPaymentStatusEnum, billStatusEnum } from "@db/schema";
+import { billPaymentStatusEnum, billStatusEnum, billTypeEnum } from "@db/schema";
 
 const billStatusSchema = t.Union(billStatusEnum.enumValues.map((value) => t.Literal(value)));
 const billPaymentStatusSchema = t.Union(billPaymentStatusEnum.enumValues.map((value) => t.Literal(value)));
+const billTypeSchema = t.Union(billTypeEnum.enumValues.map((value) => t.Literal(value)));
 
 export const billListQuerySchema = t.Object({
   page: t.Optional(t.String()),
@@ -10,6 +11,7 @@ export const billListQuerySchema = t.Object({
   search: t.Optional(t.String()),
   projectId: t.Optional(t.String()),
   status: t.Optional(billStatusSchema),
+  billingType: t.Optional(billTypeSchema),
 });
 
 const billAttachmentSchema = t.Object({
@@ -35,6 +37,7 @@ export const createBillBodySchema = t.Object({
   remarks: t.Optional(t.String()),
   /** Bill photos, already uploaded via /uploads. */
   attachments: t.Optional(t.Array(billAttachmentSchema, { maxItems: 20 })),
+  billingType: t.Optional(billTypeSchema),
 });
 
 export const updateBillBodySchema = t.Partial(createBillBodySchema);

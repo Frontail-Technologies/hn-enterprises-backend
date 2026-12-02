@@ -29,8 +29,12 @@ export const billsRoutes = new Elysia({ prefix: "/bills" })
   )
   .get(
     "/:id",
-    ({ params, set }) => billsController.get({ params, set }),
-    { params: t.Object({ id: t.String() }), requireAuth: true },
+    ({ params, query, set }) => billsController.get({ params, query, set }),
+    {
+      params: t.Object({ id: t.String() }),
+      query: t.Object({ billingType: t.Optional(t.Union([t.Literal("standard"), t.Literal("hn")])) }),
+      requireAuth: true,
+    },
   )
   .patch(
     "/:id",

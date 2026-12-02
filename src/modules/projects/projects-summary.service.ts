@@ -197,7 +197,7 @@ async function getWorkTotals(projectId: string) {
              COALESCE(SUM(bank_guarantee - bg_released), 0) AS "bgHeld",
              COALESCE(SUM(hold_amount - hold_released), 0) AS "holdHeld"
       FROM bills
-      WHERE project_id = ${projectId} AND status <> 'draft'
+      WHERE bill_type = 'standard' AND project_id = ${projectId} AND status <> 'draft'
     `),
   ]);
 

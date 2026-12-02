@@ -110,7 +110,7 @@ async function getOverdueBillsCount(projectId: string | undefined) {
   const [row] = await db
     .select({ value: count() })
     .from(bills)
-    .where(and(eq(bills.status, "overdue"), projectId ? eq(bills.projectId, projectId) : undefined));
+    .where(and(eq(bills.billType, "standard"), eq(bills.status, "overdue"), projectId ? eq(bills.projectId, projectId) : undefined));
   return row?.value ?? 0;
 }
 
@@ -119,7 +119,7 @@ async function getSubmittedBillsCount(projectId: string | undefined) {
   const [row] = await db
     .select({ value: count() })
     .from(bills)
-    .where(and(eq(bills.status, "submitted"), projectId ? eq(bills.projectId, projectId) : undefined));
+    .where(and(eq(bills.billType, "standard"), eq(bills.status, "submitted"), projectId ? eq(bills.projectId, projectId) : undefined));
   return row?.value ?? 0;
 }
 
@@ -157,7 +157,7 @@ async function getBillingPendingAmount(projectId: string | undefined, range: { f
   const [row] = await db.execute<{ value: string }>(sql`
     SELECT COALESCE(SUM(total_amount + tax - tds_income - tds_gst - prs - (bank_guarantee - bg_released) - (hold_amount - hold_released) - paid_amount), 0) as value
     FROM bills
-    WHERE bill_date >= ${range.from.toISOString()} AND bill_date <= ${range.to.toISOString()}
+    WHERE bill_type = 'standard' AND bill_date >= ${range.from.toISOString()} AND bill_date <= ${range.to.toISOString()}
     ${projectId ? sql`AND project_id = ${projectId}` : sql``}
   `);
   return Number(row?.value ?? 0);
@@ -395,7 +395,7 @@ async function getAlerts(projectId: string | undefined): Promise<DashboardAlert[
         holdReleased: bills.holdReleased,
       })
       .from(bills)
-      .where(and(eq(bills.status, "overdue"), projectId ? eq(bills.projectId, projectId) : undefined))
+      .where(and(eq(bills.billType, "standard"), eq(bills.status, "overdue"), projectId ? eq(bills.projectId, projectId) : undefined))
       .limit(6),
     db
       .select({ id: payments.id, paidTo: payments.paidTo, amount: payments.amount, purpose: payments.purpose, category: payments.category })
@@ -624,7 +624,7 @@ async function getBillingByMonth(projectId: string | undefined, year: number) {
     db.execute<{ m: number; amount: string }>(sql`
       SELECT EXTRACT(MONTH FROM b.bill_date AT TIME ZONE 'Asia/Kolkata')::int AS m, SUM(b.total_amount + b.tax) AS amount
       FROM bills b
-      WHERE b.bill_date >= ${from.toISOString()}::timestamptz AND b.bill_date <= ${to.toISOString()}::timestamptz
+      WHERE b.bill_type = 'standard' AND b.bill_date >= ${from.toISOString()}::timestamptz AND b.bill_date <= ${to.toISOString()}::timestamptz
         ${projectId ? sql`AND b.project_id = ${projectId}` : sql``}
       GROUP BY 1
     `),
@@ -632,7 +632,7 @@ async function getBillingByMonth(projectId: string | undefined, year: number) {
       SELECT EXTRACT(MONTH FROM bp.payment_date AT TIME ZONE 'Asia/Kolkata')::int AS m, SUM(bp.amount) AS amount
       FROM ${billPayments} bp
       JOIN bills b ON b.id = bp.bill_id
-      WHERE bp.payment_date >= ${from.toISOString()}::timestamptz AND bp.payment_date <= ${to.toISOString()}::timestamptz
+      WHERE b.bill_type = 'standard' AND bp.payment_date >= ${from.toISOString()}::timestamptz AND bp.payment_date <= ${to.toISOString()}::timestamptz
         ${projectId ? sql`AND b.project_id = ${projectId}` : sql``}
       GROUP BY 1
     `),

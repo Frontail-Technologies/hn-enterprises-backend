@@ -59,10 +59,10 @@ function deductionValues(input: { tdsIncome?: number; tdsGst?: number; prs?: num
   };
 }
 
-async function getBillOrThrow(id: string) {
+async function getBillOrThrow(id: string, billingType?: "standard" | "hn") {
   const db = getDb();
   const bill = await db.query.bills.findFirst({
-    where: eq(bills.id, id),
+    where: and(eq(bills.id, id), billingType ? eq(bills.billType, billingType) : undefined),
     with: { payments: true },
   });
   if (!bill) throw new Error("Bill not found");
@@ -76,6 +76,7 @@ export const billsService = {
     const searchPattern = toSearchPattern(query.search);
 
     const conditions = [
+      eq(bills.billType, query.billingType ?? "standard"),
       query.projectId ? eq(bills.projectId, query.projectId) : undefined,
       query.status ? eq(bills.status, query.status) : undefined,
       searchPattern ? ilike(bills.billNumber, searchPattern) : undefined,
@@ -104,6 +105,7 @@ export const billsService = {
     const searchPattern = toSearchPattern(query.search);
 
     const conditions = [
+      eq(bills.billType, query.billingType ?? "standard"),
       query.projectId ? eq(bills.projectId, query.projectId) : undefined,
       query.status ? eq(bills.status, query.status) : undefined,
       searchPattern ? ilike(bills.billNumber, searchPattern) : undefined,
@@ -137,8 +139,8 @@ export const billsService = {
     };
   },
 
-  async get(id: string) {
-    const bill = await getBillOrThrow(id);
+  async get(id: string, billingType: "standard" | "hn" = "standard") {
+    const bill = await getBillOrThrow(id, billingType);
     return withPendingAmount(bill);
   },
 
@@ -150,6 +152,7 @@ export const billsService = {
         projectId: input.projectId,
         billNumber: input.billNumber,
         normalizedBillNumber: normalizeKey(input.billNumber),
+        billType: input.billingType ?? "standard",
         billDate: input.billDate ? new Date(input.billDate) : null,
         dueDate: input.dueDate ? new Date(input.dueDate) : null,
         totalAmount: String(input.totalAmount),
