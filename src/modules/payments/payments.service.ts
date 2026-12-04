@@ -470,6 +470,11 @@ export const paymentsService = {
       }
     }
     assertUnlocked(existing, "expense");
+    // Once submitted it is the admin's to review: its supervisor can only change a draft.
+    const draftOnly = !permissionService.canManage(currentUser);
+    if (draftOnly && existing.status !== "draft") {
+      throw new Error("A submitted expense cannot be edited. Ask an admin to set it back to Draft.");
+    }
     const db = getDb();
 
     const isApprovalTransition =
@@ -517,11 +522,11 @@ export const paymentsService = {
         ...(isApprovalTransition ? { approvedBy: currentUser.id } : {}),
         updatedAt: new Date(),
       })
-      // Also checked here: it may have been locked since it was read above.
-      .where(and(eq(payments.id, id), isNull(payments.lockedAt)))
+      // Also checked here: it may have been locked or submitted since it was read above.
+      .where(and(eq(payments.id, id), isNull(payments.lockedAt), draftOnly ? eq(payments.status, "draft") : undefined))
       .returning();
 
-    if (!payment) throw new Error("This expense was locked or removed while you were editing it");
+    if (!payment) throw new Error("This expense was submitted, locked or removed while you were editing it");
 
     const statusChanged = input.status !== undefined && input.status !== existing.status;
     await activityService.record({
