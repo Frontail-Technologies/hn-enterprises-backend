@@ -1,6 +1,7 @@
 import { and, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { staff, users, type userRoleEnum } from "@db/schema";
+import { projects, staff, users, type userRoleEnum } from "@db/schema";
+import { forgetProjectAccess, setAdminProjects } from "@modules/projects/project-access.service";
 import {
   assertCanAssignRole,
   assertStrongPassword,
@@ -43,14 +44,31 @@ async function getUserOrThrow(id: string) {
 /** Job title from the staff row linked to this login (Site Manager etc.). */
 const STAFF_DESIGNATION = sql<string | null>`(select ${staff.designation}::text from ${staff} where ${staff.userId} = ${users.id} limit 1)`;
 
+/** Projects an admin is assigned to (empty for other roles). */
+const ADMIN_PROJECT_IDS = sql<string[]>`coalesce((
+  SELECT array_agg(m.project_id::text) FROM project_members m
+  WHERE m.user_id = "users"."id" AND m.removed_at IS NULL AND "users"."role" = 'admin'
+), '{}')`;
+
+/** An admin sees only assigned projects, so one without any would see nothing. */
+async function validAdminProjects(projectIds: string[] | undefined) {
+  const ids = [...new Set(projectIds ?? [])];
+  if (!ids.length) throw new Error("At least one project is required for an admin");
+  const found = await getDb().select({ id: projects.id }).from(projects).where(inArray(projects.id, ids));
+  if (found.length !== ids.length) throw new Error("Project not found");
+  return ids;
+}
+
 export const usersService = {
-  async list(query: UserListQuery) {
+  /** `supervisorIds` (project admins): only these supervisor accounts are listed. */
+  async list(query: UserListQuery, supervisorIds: string[] | null = null) {
     const db = getDb();
     const roles = parseRoles(query.role);
     const searchPattern = toSearchPattern(query.search);
 
     const conditions = [
       roles ? inArray(users.role, roles) : undefined,
+      supervisorIds ? (supervisorIds.length ? inArray(users.id, supervisorIds) : sql`false`) : undefined,
       query.status ? eq(users.status, query.status) : undefined,
       searchPattern
         ? or(ilike(users.name, searchPattern), ilike(users.username, searchPattern), ilike(users.email, searchPattern))
@@ -72,6 +90,7 @@ export const usersService = {
           designation: STAFF_DESIGNATION,
           status: users.status,
           lastLoginAt: users.lastLoginAt,
+          projectIds: ADMIN_PROJECT_IDS,
         })
         .from(users)
         .where(where)
@@ -92,6 +111,7 @@ export const usersService = {
           designation: STAFF_DESIGNATION,
           status: users.status,
           lastLoginAt: users.lastLoginAt,
+          projectIds: ADMIN_PROJECT_IDS,
         })
         .from(users)
         .where(where)
@@ -109,9 +129,10 @@ export const usersService = {
     return sanitizeUser(user);
   },
 
-  async create(input: CreateUserBody, actorRole: UserRole) {
-    assertCanAssignRole(actorRole, input.role);
+  async create(input: CreateUserBody, actor: { id: string; role: UserRole }) {
+    assertCanAssignRole(actor.role, input.role);
     assertStrongPassword(input.password);
+    const projectIds = input.role === "admin" ? await validAdminProjects(input.projectIds) : null;
     const db = getDb();
     const email = input.email.toLowerCase().trim();
     const username = input.username.toLowerCase().trim();
@@ -123,28 +144,41 @@ export const usersService = {
       .limit(1);
     if (existing) throw new Error("A user with this email or username already exists");
 
-    const [user] = await db
-      .insert(users)
-      .values({
-        name: input.name,
-        username,
-        email,
-        mobile: input.mobile || null,
-        passwordHash: await hashPassword(input.password),
-        role: input.role,
-        status: input.status ?? "active",
-        passwordChangedAt: new Date(),
-      })
-      .returning();
-
-    if (!user) throw new Error("Unable to create user");
+    const passwordHash = await hashPassword(input.password);
+    const user = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(users)
+        .values({
+          name: input.name,
+          username,
+          email,
+          mobile: input.mobile || null,
+          passwordHash,
+          role: input.role,
+          status: input.status ?? "active",
+          passwordChangedAt: new Date(),
+        })
+        .returning();
+      if (!created) throw new Error("Unable to create user");
+      if (projectIds) await setAdminProjects(tx, created.id, projectIds, actor.id);
+      return created;
+    });
+    forgetProjectAccess();
     return sanitizeUser(user);
   },
 
-  async update(id: string, input: UpdateUserBody, actorRole: UserRole) {
-    if (input.role) assertCanAssignRole(actorRole, input.role);
-    await getUserOrThrow(id);
+  async update(id: string, input: UpdateUserBody, actor: { id: string; role: UserRole }) {
+    if (input.role) assertCanAssignRole(actor.role, input.role);
+    const existing = await getUserOrThrow(id);
     const db = getDb();
+    const role = input.role ?? existing.role;
+    // Becoming an admin needs projects; an admin who becomes something else loses the assigned ones.
+    const projectIds =
+      role === "admin" && (input.projectIds !== undefined || existing.role !== "admin")
+        ? await validAdminProjects(input.projectIds)
+        : role !== "admin" && existing.role === "admin"
+          ? []
+          : null;
 
     const patch = {
       ...cleanObject({
@@ -157,14 +191,18 @@ export const usersService = {
       ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl || null } : {}),
     };
 
-    const [user] = await db
-      .update(users)
-      .set({ ...patch, updatedAt: new Date() })
-      .where(eq(users.id, id))
-      .returning();
-
-    if (!user) throw new Error("Unable to update user");
+    const user = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(users)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(eq(users.id, id))
+        .returning();
+      if (!updated) throw new Error("Unable to update user");
+      if (projectIds) await setAdminProjects(tx, id, projectIds, actor.id);
+      return updated;
+    });
     forgetAuthUser(id);
+    forgetProjectAccess();
     return sanitizeUser(user);
   },
 

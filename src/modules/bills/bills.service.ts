@@ -2,6 +2,7 @@ import { and, count, eq, getTableColumns, ilike, ne, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { billPayments, bills, projects } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
+import { inProjects } from "@modules/projects/project-access.service";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 import { assertUnlocked, auditService, lockValues } from "@services";
 import { buildPaginationMeta, cleanObject, parsePagination, round, toSearchPattern } from "@utils";
@@ -58,10 +59,11 @@ export const BILL_STATUS_SQL = sql<(typeof bills.$inferSelect)["status"]>`(CASE
   ELSE ${bills.status}::text END)`;
 
 /** Shared by list() and summary(), so the cards always describe the rows. */
-function listConditions(query: BillListQuery) {
+function listConditions(query: BillListQuery, projectIds: string[] | null) {
   const searchPattern = toSearchPattern(query.search);
   return [
     eq(bills.billType, query.billingType ?? "standard"),
+    inProjects(bills.projectId, projectIds),
     query.projectId ? eq(bills.projectId, query.projectId) : undefined,
     query.status ? sql`${BILL_STATUS_SQL} = ${query.status}` : undefined,
     searchPattern ? ilike(bills.billNumber, searchPattern) : undefined,
@@ -152,10 +154,11 @@ async function getBillOrThrow(id: string, billingType?: "standard" | "hn") {
 }
 
 export const billsService = {
-  async list(query: BillListQuery) {
+  /** `projectIds` null = all projects; a list limits an admin to theirs. */
+  async list(query: BillListQuery, projectIds: string[] | null = null) {
     const db = getDb();
     const { page, limit, offset } = parsePagination(query);
-    const where = and(...listConditions(query));
+    const where = and(...listConditions(query, projectIds));
 
     const [rows, [{ value: total }]] = await Promise.all([
       db
@@ -173,10 +176,10 @@ export const billsService = {
   },
 
   /** Dataset-wide billing totals for the stat cards, honoring the same filters as list(). */
-  async summary(query: BillListQuery) {
+  async summary(query: BillListQuery, projectIds: string[] | null = null) {
     const db = getDb();
     // Drafts are not billed yet: left out of the totals unless they are what is being listed.
-    const where = and(...listConditions(query), query.status === "draft" ? undefined : ne(bills.status, "draft"));
+    const where = and(...listConditions(query, projectIds), query.status === "draft" ? undefined : ne(bills.status, "draft"));
 
     const [row] = await db
       .select({

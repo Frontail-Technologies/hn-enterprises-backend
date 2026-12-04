@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, lte, ne, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lte, ne, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@db";
 import {
   attendance,
@@ -14,9 +14,18 @@ import {
   workProgressUpdates,
 } from "@db/schema";
 import { dashboardStatsService } from "@modules/stats/dashboard-stats.service";
+import { inProjects } from "@modules/projects/project-access.service";
 import { projectPaymentCondition } from "@modules/payments/payments.service";
 import { BILL_STATUS_SQL, netPayable } from "@modules/bills/bills.service";
 import { DPR_MISSING_FOR_PLAN } from "@modules/planning/project-planning.service";
+
+/** Project ids the figures cover; null = all projects. */
+type Scope = string[] | null;
+
+const uuidList = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
+const scopeSql = (column: string, scope: Scope) =>
+  scope === null ? sql`` : scope.length ? sql`AND ${sql.raw(column)} IN (${uuidList(scope)})` : sql`AND false`;
+const paymentScope = (scope: Scope) => (scope === null ? undefined : scope.length ? or(...scope.map((id) => projectPaymentCondition(id))) : sql`false`);
 
 export type DashboardPeriod = "today" | "this-month" | "this-year" | "custom-month" | "custom-year";
 
@@ -91,39 +100,41 @@ export function getPeriodRange(period: DashboardPeriod | undefined, month?: numb
   return { from: new Date(now.getFullYear(), now.getMonth(), 1), to: now };
 }
 
-async function getFilterProjects() {
+async function getFilterProjects(scope: Scope) {
   const db = getDb();
-  return db.select({ id: projects.id, name: projects.name }).from(projects).orderBy(projects.name);
+  return db.select({ id: projects.id, name: projects.name }).from(projects).where(inProjects(projects.id, scope)).orderBy(projects.name);
 }
 
-async function getProjectsCount(projectId: string | undefined) {
+async function getProjectsCount(scope: Scope) {
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
     .from(projects)
-    .where(projectId ? eq(projects.id, projectId) : undefined);
+    .where(inProjects(projects.id, scope));
   return row?.value ?? 0;
 }
 
-async function getOverdueBillsCount(projectId: string | undefined) {
+async function getOverdueBillsCount(scope: Scope) {
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
     .from(bills)
-    .where(and(eq(bills.billType, "standard"), sql`${BILL_STATUS_SQL} = 'overdue'`, projectId ? eq(bills.projectId, projectId) : undefined));
+    .where(and(eq(bills.billType, "standard"), sql`${BILL_STATUS_SQL} = 'overdue'`, inProjects(bills.projectId, scope)));
   return row?.value ?? 0;
 }
 
-async function getSubmittedBillsCount(projectId: string | undefined) {
+async function getSubmittedBillsCount(scope: Scope) {
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
     .from(bills)
-    .where(and(eq(bills.billType, "standard"), sql`${BILL_STATUS_SQL} = 'submitted'`, projectId ? eq(bills.projectId, projectId) : undefined));
+    .where(and(eq(bills.billType, "standard"), sql`${BILL_STATUS_SQL} = 'submitted'`, inProjects(bills.projectId, scope)));
   return row?.value ?? 0;
 }
 
-async function getStockAlertsCount() {
+/** The store is company-wide, so it is left out for someone limited to some projects. */
+async function getStockAlertsCount(companyWide: boolean) {
+  if (!companyWide) return 0;
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
@@ -132,38 +143,38 @@ async function getStockAlertsCount() {
   return row?.value ?? 0;
 }
 
-async function getPendingSurveysCount(projectId: string | undefined) {
+async function getPendingSurveysCount(scope: Scope) {
   const db = getDb();
   const [row] = await db.execute<{ value: string }>(sql`
     SELECT COUNT(*) as value
     FROM customers
     WHERE survey->>'approvalStatus' IN ('Submitted', 'In Review', 'Sent Back')
-    ${projectId ? sql`AND project_id = ${projectId}` : sql``}
+    ${scopeSql("project_id", scope)}
   `);
   return Number(row?.value ?? 0);
 }
 
-async function getSubmittedPaymentsCount(projectId: string | undefined) {
+async function getSubmittedPaymentsCount(scope: Scope) {
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
     .from(payments)
-    .where(and(eq(payments.status, "submitted"), projectId ? projectPaymentCondition(projectId) : undefined));
+    .where(and(eq(payments.status, "submitted"), paymentScope(scope)));
   return row?.value ?? 0;
 }
 
-async function getBillingPendingAmount(projectId: string | undefined, range: { from: Date; to: Date }) {
+async function getBillingPendingAmount(scope: Scope, range: { from: Date; to: Date }) {
   const db = getDb();
   const [row] = await db.execute<{ value: string }>(sql`
     SELECT COALESCE(SUM(total_amount + tax - tds_income - tds_gst - prs - (bank_guarantee - bg_released) - (hold_amount - hold_released) - paid_amount), 0) as value
     FROM bills
     WHERE bill_type = 'standard' AND status <> 'draft' AND bill_date >= ${range.from.toISOString()} AND bill_date <= ${range.to.toISOString()}
-    ${projectId ? sql`AND project_id = ${projectId}` : sql``}
+    ${scopeSql("project_id", scope)}
   `);
   return Number(row?.value ?? 0);
 }
 
-async function getMonthlyExpensesAmount(projectId: string | undefined, range: { from: Date; to: Date }) {
+async function getMonthlyExpensesAmount(scope: Scope, range: { from: Date; to: Date }) {
   const db = getDb();
   const [row] = await db
     .select({ value: sum(payments.amount) })
@@ -173,7 +184,7 @@ async function getMonthlyExpensesAmount(projectId: string | undefined, range: { 
         eq(payments.status, "approved"),
         gte(payments.paymentDate, range.from),
         lte(payments.paymentDate, range.to),
-        projectId ? projectPaymentCondition(projectId) : undefined,
+        paymentScope(scope),
       ),
     );
   return Number(row?.value ?? 0);
@@ -185,7 +196,7 @@ async function getMonthlyExpensesAmount(projectId: string | undefined, range: { 
  * day. Planning is project-wise: one plan and one DPR per supervisor, project
  * and day.
  */
-async function getDprPendingCount(projectId: string | undefined, range: { from: Date; to: Date }) {
+async function getDprPendingCount(scope: Scope, range: { from: Date; to: Date }) {
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
@@ -195,14 +206,14 @@ async function getDprPendingCount(projectId: string | undefined, range: { from: 
         ne(projectPlans.status, "sent_back"),
         gte(projectPlans.date, toDateOnly(range.from)),
         lte(projectPlans.date, toDateOnly(range.to)),
-        projectId ? eq(projectPlans.projectId, projectId) : undefined,
+        inProjects(projectPlans.projectId, scope),
         DPR_MISSING_FOR_PLAN,
       ),
     );
   return row?.value ?? 0;
 }
 
-async function getFieldUpdatesCount(projectId: string | undefined, range: { from: Date; to: Date }) {
+async function getFieldUpdatesCount(scope: Scope, range: { from: Date; to: Date }) {
   const db = getDb();
   const [row] = await db
     .select({ value: count() })
@@ -212,16 +223,18 @@ async function getFieldUpdatesCount(projectId: string | undefined, range: { from
       and(
         gte(workProgressUpdates.createdAt, range.from),
         lte(workProgressUpdates.createdAt, range.to),
-        projectId ? eq(customers.projectId, projectId) : undefined,
+        inProjects(customers.projectId, scope),
       ),
     );
   return row?.value ?? 0;
 }
 
 async function getAdminMetrics(
+  scope: Scope,
   projectId: string | undefined,
   range: { from: Date; to: Date },
   periodParams: { period?: DashboardPeriod; month?: number; year?: number },
+  companyWide: boolean,
 ): Promise<DashboardMetric[]> {
   const scopeQuery = `projectId=${encodeURIComponent(projectId ?? "all")}`;
   const hrefPeriod =
@@ -244,21 +257,21 @@ async function getAdminMetrics(
     dprPending,
     fieldUpdates,
   ] = await Promise.all([
-    getProjectsCount(projectId),
-    getOverdueBillsCount(projectId),
-    getSubmittedBillsCount(projectId),
-    getStockAlertsCount(),
-    getPendingSurveysCount(projectId),
-    getSubmittedPaymentsCount(projectId),
-    getBillingPendingAmount(projectId, range),
-    getMonthlyExpensesAmount(projectId, range),
-    getDprPendingCount(projectId, range),
-    getFieldUpdatesCount(projectId, range),
+    getProjectsCount(scope),
+    getOverdueBillsCount(scope),
+    getSubmittedBillsCount(scope),
+    getStockAlertsCount(companyWide),
+    getPendingSurveysCount(scope),
+    getSubmittedPaymentsCount(scope),
+    getBillingPendingAmount(scope, range),
+    getMonthlyExpensesAmount(scope, range),
+    getDprPendingCount(scope, range),
+    getFieldUpdatesCount(scope, range),
   ]);
 
   const pendingApprovals = pendingSurveys + submittedPayments + submittedBills;
 
-  return [
+  const metrics: DashboardMetric[] = [
     {
       id: "total-projects",
       label: "Total Projects",
@@ -316,10 +329,11 @@ async function getAdminMetrics(
       href: `/dashboard/summary/field-updates?${periodQuery}`,
     },
   ];
+  return companyWide ? metrics : metrics.filter((metric) => metric.id !== "stock-alerts");
 }
 
-async function getWorkflowMetrics(projectId: string | undefined): Promise<DashboardMetric[]> {
-  const counts = await dashboardStatsService.getAdminCounts(projectId);
+async function getWorkflowMetrics(scope: Scope, projectId: string | undefined): Promise<DashboardMetric[]> {
+  const counts = await dashboardStatsService.getAdminCounts(undefined, undefined, { projectIds: scope });
   const totalCustomers = counts["total-customers"] ?? 0;
 
   return WORKFLOW_METRIC_ITEMS.map(({ key, label, helperText }) => {
@@ -335,7 +349,7 @@ async function getWorkflowMetrics(projectId: string | undefined): Promise<Dashbo
   });
 }
 
-async function getAttendanceSummary() {
+async function getAttendanceSummary(userIds: string[] | null) {
   const db = getDb();
   const today = toDateOnly(new Date());
 
@@ -347,7 +361,7 @@ async function getAttendanceSummary() {
       leave: sql<number>`count(*) filter (where status = 'leave')`,
     })
     .from(attendance)
-    .where(eq(attendance.date, today));
+    .where(and(eq(attendance.date, today), userIds === null ? undefined : userIds.length ? inArray(attendance.userId, userIds) : sql`false`));
 
   return [
     { id: "present", label: "Present", value: row?.present ?? 0, helper: "Marked on site" },
@@ -364,7 +378,7 @@ type DashboardAlert = {
   tone: "warning" | "danger" | "info";
 };
 
-async function getAlerts(projectId: string | undefined): Promise<DashboardAlert[]> {
+async function getAlerts(scope: Scope, companyWide: boolean): Promise<DashboardAlert[]> {
   const db = getDb();
 
   const [lowStockRows, overdueBillRows, submittedPaymentRows, sentBackRows, submittedPlanRows] = await Promise.all([
@@ -377,7 +391,7 @@ async function getAlerts(projectId: string | undefined): Promise<DashboardAlert[
         reorderLevel: materials.reorderLevel,
       })
       .from(materials)
-      .where(lte(materials.currentBalance, materials.reorderLevel))
+      .where(and(lte(materials.currentBalance, materials.reorderLevel), companyWide ? undefined : sql`false`))
       .limit(6),
     db
       .select({
@@ -395,17 +409,17 @@ async function getAlerts(projectId: string | undefined): Promise<DashboardAlert[
         holdReleased: bills.holdReleased,
       })
       .from(bills)
-      .where(and(eq(bills.billType, "standard"), sql`${BILL_STATUS_SQL} = 'overdue'`, projectId ? eq(bills.projectId, projectId) : undefined))
+      .where(and(eq(bills.billType, "standard"), sql`${BILL_STATUS_SQL} = 'overdue'`, inProjects(bills.projectId, scope)))
       .limit(6),
     db
       .select({ id: payments.id, paidTo: payments.paidTo, amount: payments.amount, purpose: payments.purpose, category: payments.category })
       .from(payments)
-      .where(and(eq(payments.status, "submitted"), projectId ? projectPaymentCondition(projectId) : undefined))
+      .where(and(eq(payments.status, "submitted"), paymentScope(scope)))
       .limit(6),
     db.execute<{ id: string; customer_name: string }>(sql`
       SELECT id, customer_name FROM customers
       WHERE survey->>'approvalStatus' = 'Sent Back'
-      ${projectId ? sql`AND project_id = ${projectId}` : sql``}
+      ${scopeSql("project_id", scope)}
       LIMIT 6
     `),
     // Project plans waiting for an admin's approval.
@@ -413,7 +427,7 @@ async function getAlerts(projectId: string | undefined): Promise<DashboardAlert[
       .select({ id: projectPlans.id, date: projectPlans.date, projectName: projects.name, supervisorName: projectPlans.supervisorName })
       .from(projectPlans)
       .leftJoin(projects, eq(projectPlans.projectId, projects.id))
-      .where(and(eq(projectPlans.status, "submitted"), projectId ? eq(projectPlans.projectId, projectId) : undefined))
+      .where(and(eq(projectPlans.status, "submitted"), inProjects(projectPlans.projectId, scope)))
       .orderBy(desc(projectPlans.date))
       .limit(6),
   ]);
@@ -464,24 +478,28 @@ type DashboardActivityItem = {
   dateTime: string;
 };
 
-async function getRecentActivity(): Promise<DashboardActivityItem[]> {
+async function getRecentActivity(viewerProjects: Scope): Promise<DashboardActivityItem[]> {
   const db = getDb();
 
   const [workRows, dprRows, paymentRows, auditRows] = await Promise.all([
     db
       .select({ id: workProgressUpdates.id, stage: workProgressUpdates.stage, status: workProgressUpdates.status, createdAt: workProgressUpdates.createdAt })
       .from(workProgressUpdates)
+      .leftJoin(customers, eq(workProgressUpdates.customerId, customers.id))
+      .where(inProjects(customers.projectId, viewerProjects))
       .orderBy(desc(workProgressUpdates.createdAt))
       .limit(6),
     db
       .select({ id: projectDprs.id, status: projectDprs.status, date: projectDprs.date, projectName: projects.name })
       .from(projectDprs)
       .leftJoin(projects, eq(projectDprs.projectId, projects.id))
+      .where(inProjects(projectDprs.projectId, viewerProjects))
       .orderBy(desc(projectDprs.date))
       .limit(6),
     db
       .select({ id: payments.id, category: payments.category, status: payments.status, paymentDate: payments.paymentDate })
       .from(payments)
+      .where(inProjects(payments.projectId, viewerProjects))
       .orderBy(desc(payments.paymentDate))
       .limit(6),
     db
@@ -489,7 +507,7 @@ async function getRecentActivity(): Promise<DashboardActivityItem[]> {
       .from(auditLogs)
       // Sign-ins and password events are frequent and drown out operational
       // activity on the dashboard; they stay in Audit Logs / Recent Activity.
-      .where(ne(auditLogs.module, "auth"))
+      .where(and(ne(auditLogs.module, "auth"), inProjects(auditLogs.projectId, viewerProjects)))
       .orderBy(desc(auditLogs.createdAt))
       .limit(6),
   ]);
@@ -552,8 +570,8 @@ function bucketKeys(from: Date, to: Date, unit: ChartBucketUnit) {
 }
 
 /** Customers through each field stage — all-time, same definitions as project health. */
-async function getPipeline(projectId: string | undefined) {
-  const counts = await dashboardStatsService.getAdminCounts(projectId);
+async function getPipeline(scope: Scope) {
+  const counts = await dashboardStatsService.getAdminCounts(undefined, undefined, { projectIds: scope });
   return {
     total: counts["total-customers"] ?? 0,
     stages: [
@@ -567,7 +585,7 @@ async function getPipeline(projectId: string | undefined) {
 }
 
 /** Field updates per day (periods up to 62 days) or per month, split by stage, gaps filled with zeros. */
-async function getFieldTrend(projectId: string | undefined, range: { from: Date; to: Date }) {
+async function getFieldTrend(scope: Scope, range: { from: Date; to: Date }) {
   const db = getDb();
   const unit: ChartBucketUnit = range.to.getTime() - range.from.getTime() <= 62 * DAY_MS ? "day" : "month";
   const rows = await db.execute<{ bucket: string; stage: string; n: number }>(sql`
@@ -575,7 +593,7 @@ async function getFieldTrend(projectId: string | undefined, range: { from: Date;
     FROM work_progress_updates w
     JOIN customers c ON c.id = w.customer_id
     WHERE w.created_at >= ${range.from.toISOString()}::timestamptz AND w.created_at <= ${range.to.toISOString()}::timestamptz
-      ${projectId ? sql`AND c.project_id = ${projectId}` : sql``}
+      ${scopeSql("c.project_id", scope)}
     GROUP BY 1, 2
   `);
   const byBucket = new Map<string, Record<string, number>>();
@@ -595,7 +613,7 @@ async function getFieldTrend(projectId: string | undefined, range: { from: Date;
 }
 
 /** Approved expenses per category within the period. */
-async function getExpensesByCategory(projectId: string | undefined, range: { from: Date; to: Date }) {
+async function getExpensesByCategory(scope: Scope, range: { from: Date; to: Date }) {
   const db = getDb();
   const rows = await db
     .select({ category: payments.category, amount: sum(payments.amount) })
@@ -605,7 +623,7 @@ async function getExpensesByCategory(projectId: string | undefined, range: { fro
         eq(payments.status, "approved"),
         gte(payments.paymentDate, range.from),
         lte(payments.paymentDate, range.to),
-        projectId ? projectPaymentCondition(projectId) : undefined,
+        paymentScope(scope),
       ),
     )
     .groupBy(payments.category);
@@ -616,7 +634,7 @@ async function getExpensesByCategory(projectId: string | undefined, range: { fro
 }
 
 /** Per month of `year`: billed (bill total + tax, by bill date) vs collected (bill payments, by payment date). */
-async function getBillingByMonth(projectId: string | undefined, year: number) {
+async function getBillingByMonth(scope: Scope, year: number) {
   const db = getDb();
   const from = new Date(year, 0, 1);
   const to = new Date(year, 11, 31, 23, 59, 59);
@@ -625,7 +643,7 @@ async function getBillingByMonth(projectId: string | undefined, year: number) {
       SELECT EXTRACT(MONTH FROM b.bill_date AT TIME ZONE 'Asia/Kolkata')::int AS m, SUM(b.total_amount + b.tax) AS amount
       FROM bills b
       WHERE b.bill_type = 'standard' AND b.status <> 'draft' AND b.bill_date >= ${from.toISOString()}::timestamptz AND b.bill_date <= ${to.toISOString()}::timestamptz
-        ${projectId ? sql`AND b.project_id = ${projectId}` : sql``}
+        ${scopeSql("b.project_id", scope)}
       GROUP BY 1
     `),
     db.execute<{ m: number; amount: string }>(sql`
@@ -633,7 +651,7 @@ async function getBillingByMonth(projectId: string | undefined, year: number) {
       FROM ${billPayments} bp
       JOIN bills b ON b.id = bp.bill_id
       WHERE b.bill_type = 'standard' AND b.status <> 'draft' AND bp.status = 'cleared' AND bp.payment_date >= ${from.toISOString()}::timestamptz AND bp.payment_date <= ${to.toISOString()}::timestamptz
-        ${projectId ? sql`AND b.project_id = ${projectId}` : sql``}
+        ${scopeSql("b.project_id", scope)}
       GROUP BY 1
     `),
   ]);
@@ -649,32 +667,44 @@ async function getBillingByMonth(projectId: string | undefined, year: number) {
   };
 }
 
+/** Who is looking: project ids and people they may see (null = everything). */
+export type DashboardViewer = { projectIds: Scope; userIds: string[] | null };
+const EVERYTHING: DashboardViewer = { projectIds: null, userIds: null };
+
+/** The chosen project, within what the viewer may see; "all" = everything they may see. */
+function resolveScope(projectId: string | undefined, viewer: DashboardViewer): Scope {
+  if (!projectId) return viewer.projectIds;
+  return viewer.projectIds === null || viewer.projectIds.includes(projectId) ? [projectId] : [];
+}
+
 export const dashboardService = {
-  async getCharts(query: DashboardOverviewQuery) {
-    const projectId = query.projectId && query.projectId !== "all" ? query.projectId : undefined;
+  async getCharts(query: DashboardOverviewQuery, viewer: DashboardViewer = EVERYTHING) {
+    const scope = resolveScope(query.projectId && query.projectId !== "all" ? query.projectId : undefined, viewer);
     const range = getPeriodRange(query.period, query.month, query.year);
     // Billing is always shown per month for one year: the selected year, else the period's year.
     const year = query.year && (query.period === "custom-month" || query.period === "custom-year") ? query.year : range.from.getFullYear();
     const [pipeline, fieldTrend, expensesByCategory, billing] = await Promise.all([
-      getPipeline(projectId),
-      getFieldTrend(projectId, range),
-      getExpensesByCategory(projectId, range),
-      getBillingByMonth(projectId, year),
+      getPipeline(scope),
+      getFieldTrend(scope, range),
+      getExpensesByCategory(scope, range),
+      getBillingByMonth(scope, year),
     ]);
     return { period: { from: range.from.toISOString(), to: range.to.toISOString() }, pipeline, fieldTrend, expensesByCategory, billing };
   },
 
-  async getOverview(query: DashboardOverviewQuery) {
+  async getOverview(query: DashboardOverviewQuery, viewer: DashboardViewer = EVERYTHING) {
     const projectId = query.projectId && query.projectId !== "all" ? query.projectId : undefined;
+    const scope = resolveScope(projectId, viewer);
+    const companyWide = viewer.projectIds === null;
     const range = getPeriodRange(query.period, query.month, query.year);
 
     const [filterProjects, adminMetrics, workflowMetrics, attendanceSummary, alerts, recentActivity] = await Promise.all([
-      getFilterProjects(),
-      getAdminMetrics(projectId, range, { period: query.period, month: query.month, year: query.year }),
-      getWorkflowMetrics(projectId),
-      getAttendanceSummary(),
-      getAlerts(projectId),
-      getRecentActivity(),
+      getFilterProjects(viewer.projectIds),
+      getAdminMetrics(scope, projectId, range, { period: query.period, month: query.month, year: query.year }, companyWide),
+      getWorkflowMetrics(scope, projectId),
+      getAttendanceSummary(viewer.userIds),
+      getAlerts(scope, companyWide),
+      getRecentActivity(viewer.projectIds),
     ]);
 
     return {

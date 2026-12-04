@@ -1,6 +1,7 @@
 import type { AuthTokenPayload } from "@types";
 import type { SetContext } from "@modules/auth/auth.helpers";
 import { errorMessage, ok, statusFromError } from "@utils";
+import { accessibleSupervisorIds } from "@modules/projects/project-access.service";
 import { attendanceService } from "./attendance.service";
 import type { AdminListQuery, AdminUpsertBody, CheckInBody, CheckOutBody, SelfHistoryQuery } from "./attendance.types";
 
@@ -82,9 +83,9 @@ export const attendanceController = {
     }
   },
 
-  async adminList({ query, set }: { query: AdminListQuery; set: SetContext }) {
+  async adminList({ query, currentUser, set }: { query: AdminListQuery; currentUser: AuthTokenPayload | null; set: SetContext }) {
     try {
-      const records = await attendanceService.adminList(query);
+      const records = await attendanceService.adminList(query, await accessibleSupervisorIds(currentUser));
       return ok(records);
     } catch (error) {
       set.status = statusFromError(error);

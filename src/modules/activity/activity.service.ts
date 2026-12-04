@@ -2,6 +2,7 @@ import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@db";
 import { activityEvents, customers, projects, users } from "@db/schema";
+import { accessibleProjectIds, inProjects } from "@modules/projects/project-access.service";
 import { buildPaginationMeta, parsePagination, toSearchPattern } from "@utils";
 import type { AuthTokenPayload } from "@types";
 import type { ActivityListQuery, ActivityRow, RecordActivityInput } from "./activity.types";
@@ -130,8 +131,8 @@ export const activityService = {
   // filtered by who DID the action, never by who it was done FOR/about, and
   // never by project/customer/staff assignment. A supervisor's own actorId
   // is a hard floor: any explicit query.actorId they pass is ignored so they
-  // can't read another user's personal feed. Admin/super_admin remain
-  // unrestricted unless they themselves request an explicit actor filter.
+  // can't read another user's personal feed. An admin sees
+  // everyone's events on their projects; a super_admin sees all of them.
   async list(query: ActivityListQuery, currentUser: AuthTokenPayload) {
     const db = getDb();
     const { page, limit, offset } = parsePagination(query);
@@ -146,6 +147,8 @@ export const activityService = {
 
     const conditions = [
       actorScope,
+      // Admins: the feed of their own projects only (a supervisor's is already only their own actions).
+      currentUser.role === "admin" ? inProjects(activityEvents.projectId, await accessibleProjectIds(currentUser)) : undefined,
       query.projectId ? eq(activityEvents.projectId, query.projectId) : undefined,
       query.customerId ? eq(activityEvents.customerId, query.customerId) : undefined,
       query.type ? eq(activityEvents.type, query.type) : undefined,

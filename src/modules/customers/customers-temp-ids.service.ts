@@ -1,6 +1,7 @@
-import { inArray, sql } from "drizzle-orm";
+import { and, inArray, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { customers } from "@db/schema";
+import { inProjects } from "@modules/projects/project-access.service";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 
 /** Imports give customers without a BR/TR number an ID like TEMP-7F3A2C-0012. */
@@ -22,7 +23,7 @@ export type TempIdReplacementResult = {
  * only checks every row (nothing is saved); with apply=true the "ready" rows
  * are saved in one statement and the rest are reported unchanged.
  */
-export async function replaceTempIds(rows: TempIdReplacementInput[], apply: boolean, userId: string) {
+export async function replaceTempIds(rows: TempIdReplacementInput[], apply: boolean, userId: string, projectIds: string[] | null = null) {
   const db = getDb();
   const cleaned = rows.map((row) => ({
     tempId: (row.tempId ?? "").trim(),
@@ -38,7 +39,7 @@ export async function replaceTempIds(rows: TempIdReplacementInput[], apply: bool
       ? db
           .select({ id: customers.id, name: customers.customerName, key: customers.normalizedTrBpNumber })
           .from(customers)
-          .where(inArray(customers.normalizedTrBpNumber, tempKeys))
+          .where(and(inArray(customers.normalizedTrBpNumber, tempKeys), inProjects(customers.projectId, projectIds)))
       : Promise.resolve([]),
     newKeys.length
       ? db

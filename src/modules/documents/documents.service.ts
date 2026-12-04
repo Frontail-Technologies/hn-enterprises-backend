@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@db";
 import { customerDocuments, customers, projectDocuments, projects } from "@db/schema";
+import { inProjects } from "@modules/projects/project-access.service";
 import { buildPaginationMeta, parsePagination } from "@utils";
 import type { DocumentListQuery, DocumentRow } from "./documents.types";
 
-async function listProjectDocuments(): Promise<DocumentRow[]> {
+async function listProjectDocuments(projectIds: string[] | null): Promise<DocumentRow[]> {
   const db = getDb();
   const rows = await db
     .select({
@@ -17,12 +18,13 @@ async function listProjectDocuments(): Promise<DocumentRow[]> {
       relatedName: projects.name,
     })
     .from(projectDocuments)
-    .innerJoin(projects, eq(projectDocuments.projectId, projects.id));
+    .innerJoin(projects, eq(projectDocuments.projectId, projects.id))
+    .where(inProjects(projectDocuments.projectId, projectIds));
 
   return rows.map((row) => ({ ...row, module: "Projects" as const }));
 }
 
-async function listCustomerDocuments(): Promise<DocumentRow[]> {
+async function listCustomerDocuments(projectIds: string[] | null): Promise<DocumentRow[]> {
   const db = getDb();
   const rows = await db
     .select({
@@ -36,7 +38,8 @@ async function listCustomerDocuments(): Promise<DocumentRow[]> {
       relatedName: customers.customerName,
     })
     .from(customerDocuments)
-    .innerJoin(customers, eq(customerDocuments.customerId, customers.id));
+    .innerJoin(customers, eq(customerDocuments.customerId, customers.id))
+    .where(inProjects(customers.projectId, projectIds));
 
   return rows.map((row) => ({
     ...row,
@@ -46,8 +49,8 @@ async function listCustomerDocuments(): Promise<DocumentRow[]> {
 }
 
 export const documentsService = {
-  async list(query: DocumentListQuery) {
-    const [projectDocs, customerDocs] = await Promise.all([listProjectDocuments(), listCustomerDocuments()]);
+  async list(query: DocumentListQuery, projectIds: string[] | null = null) {
+    const [projectDocs, customerDocs] = await Promise.all([listProjectDocuments(projectIds), listCustomerDocuments(projectIds)]);
     let merged: DocumentRow[] = [...projectDocs, ...customerDocs];
 
     if (query.module) {

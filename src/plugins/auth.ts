@@ -6,7 +6,9 @@ import { users } from "@db/schema";
 import { accessTokenFromRequest } from "@modules/auth/auth.helpers";
 import { getMaintenance } from "@modules/system/maintenance.service";
 import type { AuthTokenPayload, UserRole } from "@types";
+import { errorMessage, statusFromError } from "@utils";
 import { eq } from "drizzle-orm";
+import { assertProjectAdminRoute } from "./project-admin-gate";
 
 /**
  * Every authenticated request used to look the user up in the database (in
@@ -16,29 +18,30 @@ import { eq } from "drizzle-orm";
  */
 const USER_STATUS_TTL_MS = 30_000;
 const USER_STATUS_CACHE_MAX = 5_000;
-const userStatusCache = new Map<string, { status: string | null; expiresAt: number }>();
+type UserState = { status: string; role: UserRole } | null;
+const userStatusCache = new Map<string, { state: UserState; expiresAt: number }>();
 
-/** Drop cached auth status for these users (call after any users-table change). */
+/** Drop cached auth status and role for these users (call after any users-table change). */
 export function forgetAuthUser(userIds: string | string[]) {
   for (const id of Array.isArray(userIds) ? userIds : [userIds]) userStatusCache.delete(id);
 }
 
-async function getUserStatus(userId: string): Promise<string | null> {
+async function getUserState(userId: string): Promise<UserState> {
   const now = Date.now();
   const cached = userStatusCache.get(userId);
-  if (cached && cached.expiresAt > now) return cached.status;
+  if (cached && cached.expiresAt > now) return cached.state;
 
   const db = getDb();
   const [user] = await db
-    .select({ status: users.status })
+    .select({ status: users.status, role: users.role })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
 
   if (userStatusCache.size >= USER_STATUS_CACHE_MAX) userStatusCache.clear();
-  const status = user?.status ?? null;
-  userStatusCache.set(userId, { status, expiresAt: now + USER_STATUS_TTL_MS });
-  return status;
+  const state = user ?? null;
+  userStatusCache.set(userId, { state, expiresAt: now + USER_STATUS_TTL_MS });
+  return state;
 }
 
 /** 503 for non-admins while maintenance mode is on (the app shows its maintenance screen). */
@@ -48,6 +51,27 @@ async function maintenanceBlock(currentUser: AuthTokenPayload, set: { status?: n
   if (!state.enabled) return;
   set.status = 503;
   return { success: false, message: state.message, code: "MAINTENANCE" };
+}
+
+type GuardContext = {
+  currentUser: AuthTokenPayload | null;
+  set: { status?: number };
+  request: Request;
+  route: string;
+  params?: unknown;
+  query?: unknown;
+  body?: unknown;
+};
+
+/** Admins work only inside their projects: refuse what is outside them (see project-admin-gate.ts). */
+async function projectAdminBlock({ currentUser, set, request, route, params, query, body }: GuardContext) {
+  if (currentUser?.role !== "admin") return;
+  try {
+    await assertProjectAdminRoute(currentUser, { method: request.method, route, params, query, body });
+  } catch (error) {
+    set.status = statusFromError(error);
+    return { success: false, message: errorMessage(error, "You do not have permission to perform this action") };
+  }
 }
 
 function normalizeRoles(roles: UserRole | UserRole[]) {
@@ -77,12 +101,13 @@ export const auth = (app: Elysia) =>
         };
       }
 
-      const status = await getUserStatus(payload.id);
+      const state = await getUserState(payload.id);
 
       return {
         currentUser:
-          status === "active"
-            ? (payload as AuthTokenPayload)
+          state?.status === "active"
+            ? // The role as it is now, not as it was when the token was made.
+              { ...(payload as AuthTokenPayload), role: state.role }
             : null,
       };
     })
@@ -92,13 +117,8 @@ export const auth = (app: Elysia) =>
         if (!enabled) return {};
 
         return {
-          async beforeHandle({
-            currentUser,
-            set,
-          }: {
-            currentUser: AuthTokenPayload | null;
-            set: { status?: number };
-          }) {
+          async beforeHandle(context: GuardContext) {
+            const { currentUser, set } = context;
             if (!currentUser) {
               set.status = 401;
               return {
@@ -106,7 +126,7 @@ export const auth = (app: Elysia) =>
                 message: "Authentication required",
               };
             }
-            return maintenanceBlock(currentUser, set);
+            return (await maintenanceBlock(currentUser, set)) ?? projectAdminBlock(context);
           },
         };
       },
@@ -115,13 +135,8 @@ export const auth = (app: Elysia) =>
         const allowedRoles = normalizeRoles(roles);
 
         return {
-          async beforeHandle({
-            currentUser,
-            set,
-          }: {
-            currentUser: AuthTokenPayload | null;
-            set: { status?: number };
-          }) {
+          async beforeHandle(context: GuardContext) {
+            const { currentUser, set } = context;
             if (!currentUser) {
               set.status = 401;
               return {
@@ -137,7 +152,7 @@ export const auth = (app: Elysia) =>
                 message: "You do not have permission to perform this action",
               };
             }
-            return maintenanceBlock(currentUser, set);
+            return (await maintenanceBlock(currentUser, set)) ?? projectAdminBlock(context);
           },
         };
       },

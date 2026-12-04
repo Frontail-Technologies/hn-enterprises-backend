@@ -4,12 +4,13 @@ import { getDb } from "@db";
 import { customers, projectMembers, users } from "@db/schema";
 
 /**
- * Project boundary for supervisors (mobile app).
+ * Project boundary for supervisors (mobile app) and admins (admin panel).
  *
- * A supervisor sees only the projects they are an ACTIVE member of
- * (project_members, removed_at IS NULL) - no membership means nothing - and
- * only the plumbers/labour that are active members of those projects.
- * Admins (and other roles) are not scoped: helpers return `null` = "all".
+ * They see only the projects they are an ACTIVE member of (project_members,
+ * removed_at IS NULL) - no membership means nothing - and only the
+ * plumbers/labour that are active members of those projects. Super admins
+ * (and other roles) are not scoped: helpers return `null` = "all".
+ * Which routes an admin may call at all: plugins/project-admin-gate.ts.
  *
  * Every helper takes the current user so callers can stay one-liners:
  *   const ids = await accessibleProjectIds(currentUser);
@@ -23,10 +24,10 @@ const projectCache = new Map<string, { at: number; ids: string[] }>();
 const plumberCache = new Map<string, { at: number; ids: string[] }>();
 
 export function isProjectScoped(viewer: Viewer): boolean {
-  return viewer?.role === "supervisor";
+  return viewer?.role === "supervisor" || viewer?.role === "admin";
 }
 
-/** Call after adding/removing members so supervisors see the change at once. */
+/** Call after adding/removing members so supervisors and admins see the change at once. */
 export function forgetProjectAccess() {
   projectCache.clear();
   plumberCache.clear();
@@ -64,6 +65,39 @@ export async function accessiblePlumberIds(viewer: Viewer): Promise<string[] | n
     : [];
   plumberCache.set(userId, { at: Date.now(), ids });
   return ids;
+}
+
+/** Supervisor accounts on the viewer's projects; `null` = all (not scoped). */
+export async function accessibleSupervisorIds(viewer: Viewer): Promise<string[] | null> {
+  const projectIds = await accessibleProjectIds(viewer);
+  if (projectIds === null) return null;
+  if (!projectIds.length) return [];
+  const rows = await getDb()
+    .selectDistinct({ id: users.id })
+    .from(projectMembers)
+    .innerJoin(users, eq(projectMembers.userId, users.id))
+    .where(and(inArray(projectMembers.projectId, projectIds), isNull(projectMembers.removedAt), eq(users.role, "supervisor")));
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Set exactly which projects an admin may see (none for any other role). Rows
+ * they already have on those projects are kept; the rest are closed as history.
+ */
+export async function setAdminProjects(tx: Pick<ReturnType<typeof getDb>, "select" | "update" | "insert">, userId: string, projectIds: string[], actorId: string) {
+  const wanted = new Set(projectIds);
+  const current = await tx
+    .select({ id: projectMembers.id, projectId: projectMembers.projectId, memberType: projectMembers.memberType })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.userId, userId), isNull(projectMembers.removedAt)));
+  // A supervisor who becomes an admin: close the old row so the new one has the right type.
+  const kept = current.filter((row) => row.memberType === "admin" && wanted.has(row.projectId));
+  const closing = current.filter((row) => !kept.includes(row)).map((row) => row.id);
+  if (closing.length) await tx.update(projectMembers).set({ removedAt: new Date(), removedBy: actorId }).where(inArray(projectMembers.id, closing));
+  const missing = [...wanted].filter((projectId) => !kept.some((row) => row.projectId === projectId));
+  if (missing.length) {
+    await tx.insert(projectMembers).values(missing.map((projectId) => ({ projectId, memberType: "admin" as const, userId, addedBy: actorId })));
+  }
 }
 
 /**

@@ -5,6 +5,7 @@ import { customers, users } from "@db/schema";
 import { customerStatCondition } from "@modules/customers/customer-completion";
 import { resolveCustomerColumns } from "@modules/customers/customer-columns.service";
 import type { CustomerStatus } from "@modules/customers/customers.types";
+import { inProjects } from "@modules/projects/project-access.service";
 import { toSearchPattern } from "@utils";
 import {
   CUSTOMER_COLUMN_GETTERS,
@@ -17,9 +18,10 @@ import {
 import { buildExportFilename } from "./workbook-helpers";
 import type { CustomerRegisterQuery } from "./exports.types";
 
-function buildWhere(query: CustomerRegisterQuery): SQL | undefined {
+function buildWhere(query: CustomerRegisterQuery, projectIds: string[] | null): SQL | undefined {
   const searchPattern = toSearchPattern(query.search);
   const conditions = [
+    inProjects(customers.projectId, projectIds),
     query.projectId ? eq(customers.projectId, query.projectId) : undefined,
     query.siteId ? eq(customers.siteId, query.siteId) : undefined,
     query.status ? eq(customers.status, query.status as CustomerStatus) : undefined,
@@ -45,9 +47,9 @@ function customFieldGetter(key: string): CustomerColumnGetter {
 }
 
 export const customerExportService = {
-  async build(query: CustomerRegisterQuery, currentUserId: string | null) {
+  async build(query: CustomerRegisterQuery, currentUserId: string | null, projectIds: string[] | null) {
     const db = getDb();
-    const where = buildWhere(query);
+    const where = buildWhere(query, projectIds);
 
     const [rows, userRows, resolvedColumns] = await Promise.all([
       db.query.customers.findMany({

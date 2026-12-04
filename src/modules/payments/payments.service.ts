@@ -47,15 +47,18 @@ function supervisorOwnershipCondition(currentUser?: AuthTokenPayload | null) {
  * while they are on at least one project; with no project at all, nothing.
  * `ids` null = not scoped (admins).
  */
-function supervisorProjectCondition(ids: string[] | null) {
+function supervisorProjectCondition(ids: string[] | null, currentUser?: AuthTokenPayload | null) {
   if (ids === null) return undefined;
   if (!ids.length) return sql`false`;
+  // Project admins: their projects only, never the office expenses.
+  if (currentUser?.role === "admin") return inArray(payments.projectId, ids);
   return or(isNull(payments.projectId), inArray(payments.projectId, ids));
 }
 
-function canSeePaymentProject(projectId: string | null, ids: string[] | null) {
+function canSeePaymentProject(projectId: string | null, ids: string[] | null, currentUser?: AuthTokenPayload | null) {
   if (ids === null) return true;
   if (!ids.length) return false;
+  if (currentUser?.role === "admin") return projectId !== null && ids.includes(projectId);
   return projectId === null || ids.includes(projectId);
 }
 
@@ -137,7 +140,7 @@ function buildListConditions(query: PaymentListQuery, currentUser?: AuthTokenPay
     status.length ? inArray(payments.status, status) : undefined,
     supervisorCategoryCondition(currentUser),
     supervisorOwnershipCondition(currentUser),
-    supervisorProjectCondition(projectIds),
+    supervisorProjectCondition(projectIds, currentUser),
   ];
 }
 
@@ -328,7 +331,7 @@ export const paymentsService = {
           sql`${valueColumn} is not null`,
           supervisorCategoryCondition(currentUser),
           supervisorOwnershipCondition(currentUser),
-          supervisorProjectCondition(await accessibleProjectIds(currentUser)),
+          supervisorProjectCondition(await accessibleProjectIds(currentUser), currentUser),
         ),
       )
       .orderBy(asc(valueColumn))
@@ -346,7 +349,7 @@ export const paymentsService = {
     if (currentUser?.role === "supervisor" && payment.supervisorId !== currentUser.id) {
       throw new Error("Payment not found");
     }
-    if (!canSeePaymentProject(payment.projectId, await accessibleProjectIds(currentUser))) {
+    if (!canSeePaymentProject(payment.projectId, await accessibleProjectIds(currentUser), currentUser)) {
       throw new Error("Payment not found");
     }
     return payment;

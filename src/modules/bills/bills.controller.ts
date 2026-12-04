@@ -1,6 +1,7 @@
 import type { AuthTokenPayload } from "@types";
 import type { SetContext } from "@modules/auth/auth.helpers";
 import { errorMessage, ok, paginated, statusFromError } from "@utils";
+import { accessibleProjectIds } from "@modules/projects/project-access.service";
 import { billsService } from "./bills.service";
 import type {
   BillListQuery,
@@ -12,9 +13,9 @@ import type {
 } from "./bills.types";
 
 export const billsController = {
-  async list({ query, set }: { query: BillListQuery; set: SetContext }) {
+  async list({ query, currentUser, set }: { query: BillListQuery; currentUser: AuthTokenPayload | null; set: SetContext }) {
     try {
-      const { rows, pagination } = await billsService.list(query);
+      const { rows, pagination } = await billsService.list(query, await accessibleProjectIds(currentUser));
       return paginated(rows, pagination);
     } catch (error) {
       set.status = statusFromError(error);
@@ -22,9 +23,9 @@ export const billsController = {
     }
   },
 
-  async summary({ query, set }: { query: BillListQuery; set: SetContext }) {
+  async summary({ query, currentUser, set }: { query: BillListQuery; currentUser: AuthTokenPayload | null; set: SetContext }) {
     try {
-      return ok(await billsService.summary(query));
+      return ok(await billsService.summary(query, await accessibleProjectIds(currentUser)));
     } catch (error) {
       set.status = statusFromError(error);
       return { success: false, message: errorMessage(error, "Unable to load billing summary") };

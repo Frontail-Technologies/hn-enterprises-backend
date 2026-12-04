@@ -15,11 +15,11 @@ import {
 
 export const billsRoutes = new Elysia({ prefix: "/bills" })
   .use(auth)
-  .get("/", ({ query, set }) => billsController.list({ query, set }), {
+  .get("/", ({ query, currentUser, set }) => billsController.list({ query, currentUser, set }), {
     query: billListQuerySchema,
     requireAuth: true,
   })
-  .get("/summary", ({ query, set }) => billsController.summary({ query, set }), {
+  .get("/summary", ({ query, currentUser, set }) => billsController.summary({ query, currentUser, set }), {
     query: billListQuerySchema,
     requireAuth: true,
   })

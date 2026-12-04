@@ -1,6 +1,7 @@
 import type { HTTPHeaders } from "elysia";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, statusFromError } from "@utils";
+import { accessibleProjectIds } from "@modules/projects/project-access.service";
 import { attendanceExportService } from "./attendance-export.service";
 import { wageExportService } from "./wage-export.service";
 import { customerExportService } from "./customer-export.service";
@@ -66,7 +67,7 @@ export const exportsController = {
     set: ExportSetContext;
   }) {
     try {
-      const { workbook, filename } = await customerExportService.build(query, currentUser?.id ?? null);
+      const { workbook, filename } = await customerExportService.build(query, currentUser?.id ?? null, await accessibleProjectIds(currentUser));
       const buffer = await workbook.xlsx.writeBuffer();
       setXlsxHeaders(set, filename);
       return buffer;

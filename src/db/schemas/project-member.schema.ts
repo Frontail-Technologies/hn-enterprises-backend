@@ -4,8 +4,8 @@ import { users } from "./auth.schema";
 import { plumbers } from "./plumber.schema";
 import { projects } from "./project.schema";
 
-/** "plumber" covers labour too (plumbers.category). */
-export const projectMemberTypeEnum = pgEnum("project_member_type", ["supervisor", "plumber"]);
+/** "plumber" covers labour too (plumbers.category); "admin" = an admin-panel user who may only see these projects. */
+export const projectMemberTypeEnum = pgEnum("project_member_type", ["supervisor", "plumber", "admin"]);
 
 /**
  * Who works on which project. A supervisor (mobile app) only sees the
@@ -21,7 +21,7 @@ export const projectMembers = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     memberType: projectMemberTypeEnum("member_type").notNull(),
-    /** Set for supervisors. */
+    /** Set for supervisors and admins. */
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     /** Set for plumbers and labour. */
     plumberId: uuid("plumber_id").references(() => plumbers.id, { onDelete: "cascade" }),

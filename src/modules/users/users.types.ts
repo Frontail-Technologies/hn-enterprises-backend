@@ -19,6 +19,8 @@ export type CreateUserBody = {
   role: UserRole;
   status?: UserStatus;
   password: string;
+  /** Admins: the only projects they may see (at least one). */
+  projectIds?: string[];
 };
 
 export type UpdateUserBody = {
@@ -28,6 +30,8 @@ export type UpdateUserBody = {
   avatarUrl?: string;
   role?: UserRole;
   status?: UserStatus;
+  /** Admins: replaces the projects they may see. */
+  projectIds?: string[];
 };
 
 export type ResetPasswordBody = {

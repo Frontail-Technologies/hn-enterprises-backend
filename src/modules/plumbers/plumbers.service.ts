@@ -17,7 +17,7 @@ async function getPlumberOrThrow(id: string) {
 
 export const plumbersService = {
   /** `plumberIds` null = whole roster; a list limits a supervisor to their projects' people. */
-  async list(query: PlumberListQuery, plumberIds: string[] | null = null) {
+  async list(query: PlumberListQuery, plumberIds: string[] | null = null, projectIds: string[] | null = null) {
     const db = getDb();
     const { page, limit, offset } = parsePagination(query, 1000); // pickers load the whole roster
     const searchPattern = toSearchPattern(query.search);
@@ -43,6 +43,7 @@ export const plumbersService = {
           projectNames: sql<string[]>`coalesce((
             SELECT array_agg(p.name ORDER BY p.name) FROM project_members m JOIN projects p ON p.id = m.project_id
             WHERE m.plumber_id = "plumbers"."id" AND m.removed_at IS NULL
+              ${projectIds === null ? sql`` : projectIds.length ? sql`AND m.project_id IN (${sql.join(projectIds.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`AND false`}
           ), '{}')`,
         })
         .from(plumbers)

@@ -11,7 +11,7 @@ import {
 
 export const usersRoutes = new Elysia({ prefix: "/users" })
   .use(auth)
-  .get("/", ({ query, set }) => usersController.list({ query, set }), {
+  .get("/", ({ query, currentUser, set }) => usersController.list({ query, currentUser, set }), {
     query: userListQuerySchema,
     requireRole: ["super_admin", "admin"],
   })

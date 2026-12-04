@@ -1,4 +1,4 @@
-import { and, eq, gte, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { endOfMonth, format, parseISO, startOfMonth } from "date-fns";
 import { getDb } from "@db";
 import { attendance, users } from "@db/schema";
@@ -104,10 +104,12 @@ export const attendanceService = {
     return findRecord(userId, date);
   },
 
-  async adminList(query: AdminListQuery) {
+  /** `userIds` (project admins): only these people. */
+  async adminList(query: AdminListQuery, userIds: string[] | null = null) {
     const db = getDb();
     const conditions = [gte(attendance.date, query.from), lte(attendance.date, query.to)];
     if (query.userId) conditions.push(eq(attendance.userId, query.userId));
+    if (userIds) conditions.push(userIds.length ? inArray(attendance.userId, userIds) : sql`false`);
 
     const rows = await db
       .select({

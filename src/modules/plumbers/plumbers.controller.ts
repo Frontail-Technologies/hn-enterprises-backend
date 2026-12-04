@@ -1,7 +1,7 @@
 import type { AuthTokenPayload } from "@types";
 import type { SetContext } from "@modules/auth/auth.helpers";
 import { errorCode, errorMessage, ok, paginated, statusFromError } from "@utils";
-import { accessiblePlumberIds, assertPlumberAccess } from "@modules/projects/project-access.service";
+import { accessiblePlumberIds, accessibleProjectIds, assertPlumberAccess } from "@modules/projects/project-access.service";
 import { plumbersService } from "./plumbers.service";
 import { plumbersDeletionService } from "./plumbers-deletion.service";
 import { plumbersImportService } from "./plumbers.import.service";
@@ -10,7 +10,11 @@ import type { CreatePlumberBody, PlumberListQuery, UpdatePlumberBody } from "./p
 export const plumbersController = {
   async list({ query, currentUser, set }: { query: PlumberListQuery; currentUser: AuthTokenPayload | null; set: SetContext }) {
     try {
-      const { rows, pagination } = await plumbersService.list(query, await accessiblePlumberIds(currentUser));
+      const { rows, pagination } = await plumbersService.list(
+        query,
+        await accessiblePlumberIds(currentUser),
+        await accessibleProjectIds(currentUser),
+      );
       return paginated(rows, pagination);
     } catch (error) {
       set.status = statusFromError(error);

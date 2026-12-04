@@ -5,7 +5,7 @@ import { documentListQuerySchema } from "./documents.schema";
 
 export const documentsRoutes = new Elysia({ prefix: "/documents" })
   .use(auth)
-  .get("/", ({ query, set }) => documentsController.list({ query, set }), {
+  .get("/", ({ query, currentUser, set }) => documentsController.list({ query, currentUser, set }), {
     query: documentListQuerySchema,
     requireAuth: true,
   });

@@ -20,6 +20,7 @@ export const createUserBodySchema = t.Object({
   role: userRoleSchema,
   status: t.Optional(userStatusSchema),
   password: t.String({ minLength: 8 }),
+  projectIds: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
 });
 
 export const updateUserBodySchema = t.Object({
@@ -29,6 +30,7 @@ export const updateUserBodySchema = t.Object({
   avatarUrl: t.Optional(t.String()),
   role: t.Optional(userRoleSchema),
   status: t.Optional(userStatusSchema),
+  projectIds: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
 });
 
 export const resetPasswordBodySchema = t.Object({

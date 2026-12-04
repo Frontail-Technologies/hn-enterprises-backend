@@ -1,5 +1,5 @@
 import type { SetContext } from "@modules/auth/auth.helpers";
-import { isProjectScoped } from "@modules/projects/project-access.service";
+import { accessibleProjectIds, accessibleSupervisorIds } from "@modules/projects/project-access.service";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
 import { dashboardService, type DashboardPeriod } from "./dashboard.service";
@@ -8,19 +8,16 @@ const VALID_PERIODS = new Set<DashboardPeriod>(["today", "this-month", "this-yea
 
 type OverviewQuery = { projectId?: string; period?: string; month?: string; year?: string };
 
-/**
- * The admin dashboard aggregates org-wide data (bills, payments, stock,
- * attendance, activity) that is not project-scoped, so project-scoped users
- * (supervisors) are refused with a 403 instead of seeing other projects' data.
- */
-function assertDashboardAccess(currentUser: AuthTokenPayload | null) {
-  if (isProjectScoped(currentUser)) throw new Error("You do not have permission to view the admin dashboard");
+/** The admin dashboard is not for supervisors; admins get the figures of their own projects only. */
+async function dashboardViewer(currentUser: AuthTokenPayload | null) {
+  if (currentUser?.role === "supervisor") throw new Error("You do not have permission to view the admin dashboard");
+  return { projectIds: await accessibleProjectIds(currentUser), userIds: await accessibleSupervisorIds(currentUser) };
 }
 
 export const dashboardController = {
   async getCharts({ query, currentUser, set }: { query: OverviewQuery; currentUser: AuthTokenPayload | null; set: SetContext }) {
     try {
-      assertDashboardAccess(currentUser);
+      const viewer = await dashboardViewer(currentUser);
       const period = VALID_PERIODS.has(query.period as DashboardPeriod) ? (query.period as DashboardPeriod) : undefined;
       return ok(
         await dashboardService.getCharts({
@@ -28,7 +25,7 @@ export const dashboardController = {
           period,
           month: query.month ? Number(query.month) : undefined,
           year: query.year ? Number(query.year) : undefined,
-        }),
+        }, viewer),
       );
     } catch (error) {
       set.status = statusFromError(error);
@@ -46,7 +43,7 @@ export const dashboardController = {
     set: SetContext;
   }) {
     try {
-      assertDashboardAccess(currentUser);
+      const viewer = await dashboardViewer(currentUser);
       const period = VALID_PERIODS.has(query.period as DashboardPeriod) ? (query.period as DashboardPeriod) : undefined;
       return ok(
         await dashboardService.getOverview({
@@ -54,7 +51,7 @@ export const dashboardController = {
           period,
           month: query.month ? Number(query.month) : undefined,
           year: query.year ? Number(query.year) : undefined,
-        }),
+        }, viewer),
       );
     } catch (error) {
       set.status = statusFromError(error);

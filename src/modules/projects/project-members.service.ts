@@ -54,10 +54,12 @@ export const projectMembersService = {
       .leftJoin(plumbers, eq(projectMembers.plumberId, plumbers.id))
       .leftJoin(addedBy, eq(projectMembers.addedBy, addedBy.id))
       .leftJoin(removedBy, eq(projectMembers.removedBy, removedBy.id))
-      .where(eq(projectMembers.projectId, projectId))
+      // Admins are assigned on the Users page; they are not site team. (Text: works before migration 0039.)
+      .where(and(eq(projectMembers.projectId, projectId), sql`${projectMembers.memberType}::text <> 'admin'`))
       .orderBy(sql`${projectMembers.removedAt} IS NOT NULL`, desc(sql`coalesce(${projectMembers.removedAt}, ${projectMembers.addedAt})`));
     return rows.map((row) => ({
       ...row,
+      memberType: row.memberType as ProjectMemberRow["memberType"],
       addedAt: new Date(row.addedAt).toISOString(),
       removedAt: row.removedAt ? new Date(row.removedAt).toISOString() : null,
     }));

@@ -2,6 +2,7 @@ import type { AuthTokenPayload } from "@types";
 import type { SetContext } from "@modules/auth/auth.helpers";
 import { auditService, uploadService } from "@services";
 import { errorCode, errorMessage, ok, paginated, statusFromError } from "@utils";
+import { accessibleProjectIds } from "@modules/projects/project-access.service";
 import { customersService } from "./customers.service";
 import { replaceTempIds, type TempIdReplacementInput } from "./customers-temp-ids.service";
 import { customersDeletionService } from "./customers-deletion.service";
@@ -116,7 +117,7 @@ export const customersController = {
   }) {
     try {
       if (!currentUser) throw new Error("Authentication required");
-      const result = await replaceTempIds(body.rows, body.apply, currentUser.id);
+      const result = await replaceTempIds(body.rows, body.apply, currentUser.id, await accessibleProjectIds(currentUser));
       if (body.apply && result.summary.updated) {
         await auditService.log({
           userId: currentUser.id,

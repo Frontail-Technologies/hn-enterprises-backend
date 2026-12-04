@@ -1,15 +1,16 @@
 import type { AuthTokenPayload } from "@types";
 import type { SetContext } from "@modules/auth/auth.helpers";
 import { assertUser, errorCode, errorMessage, ok, paginated, statusFromError } from "@utils";
+import { accessibleSupervisorIds } from "@modules/projects/project-access.service";
 import { usersService } from "./users.service";
 import { usersDeletionService } from "./users-deletion.service";
 import { usersImportService, type UserImportRowData } from "./users.import.service";
 import type { CreateUserBody, ResetPasswordBody, UpdateUserBody, UserListQuery } from "./users.types";
 
 export const usersController = {
-  async list({ query, set }: { query: UserListQuery; set: SetContext }) {
+  async list({ query, currentUser, set }: { query: UserListQuery; currentUser: AuthTokenPayload | null; set: SetContext }) {
     try {
-      const result = await usersService.list(query);
+      const result = await usersService.list(query, await accessibleSupervisorIds(currentUser));
       if (Array.isArray(result)) return ok(result);
       return paginated(result.rows, result.pagination);
     } catch (error) {
@@ -39,7 +40,7 @@ export const usersController = {
   }) {
     try {
       const actor = assertUser(currentUser);
-      const user = await usersService.create(body, actor.role);
+      const user = await usersService.create(body, actor);
       set.status = 201;
       return ok(user, "User created");
     } catch (error) {
@@ -61,7 +62,7 @@ export const usersController = {
   }) {
     try {
       const actor = assertUser(currentUser);
-      const user = await usersService.update(params.id, body, actor.role);
+      const user = await usersService.update(params.id, body, actor);
       return ok(user, "User updated");
     } catch (error) {
       set.status = statusFromError(error);
