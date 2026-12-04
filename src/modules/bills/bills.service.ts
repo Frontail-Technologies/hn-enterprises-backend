@@ -233,8 +233,10 @@ export const billsService = {
       const currentPaid = Number(bill.paidAmount);
       const newPayment = round(Number(input.amount));
 
-      if (currentPaid + newPayment > totalPayable) {
-        throw new Error(`Payment of ${newPayment} exceeds the remaining balance of ${totalPayable - currentPaid}`);
+      // Rounded to paise: 0.1 + 0.2 is slightly more than 0.3 in floating point.
+      const remaining = round(totalPayable - currentPaid);
+      if (newPayment > remaining) {
+        throw new Error(`Payment of ${newPayment} exceeds the remaining balance of ${remaining}`);
       }
 
       const [payment] = await tx
@@ -289,15 +291,16 @@ export const billsService = {
     return db.transaction(async (tx) => {
       const [bill] = await tx.select().from(bills).where(eq(bills.id, billId)).limit(1);
       if (!bill) throw new Error("Bill not found");
-      const held = input.kind === "bg" ? n(bill.bankGuarantee) - n(bill.bgReleased) : n(bill.holdAmount) - n(bill.holdReleased);
+      const amount = round(input.amount);
+      const held = round(input.kind === "bg" ? n(bill.bankGuarantee) - n(bill.bgReleased) : n(bill.holdAmount) - n(bill.holdReleased));
       const label = input.kind === "bg" ? "Bank guarantee" : "Hold amount";
-      if (input.amount > held + 0.001) throw new Error(`${label} release cannot be more than the ${held.toFixed(2)} still held`);
+      if (amount > held) throw new Error(`${label} release cannot be more than the ${held.toFixed(2)} still held`);
 
       const [payment] = await tx
         .insert(billPayments)
         .values({
           billId,
-          amount: String(input.amount),
+          amount: String(amount),
           paymentDate: new Date(input.paymentDate),
           mode: input.mode,
           status: "cleared",
@@ -310,9 +313,9 @@ export const billsService = {
         .update(bills)
         .set({
           ...(input.kind === "bg"
-            ? { bgReleased: sql`${bills.bgReleased} + ${input.amount}` }
-            : { holdReleased: sql`${bills.holdReleased} + ${input.amount}` }),
-          paidAmount: sql`${bills.paidAmount} + ${input.amount}`,
+            ? { bgReleased: sql`${bills.bgReleased} + ${amount}` }
+            : { holdReleased: sql`${bills.holdReleased} + ${amount}` }),
+          paidAmount: sql`${bills.paidAmount} + ${amount}`,
           updatedBy: userId,
           updatedAt: new Date(),
         })
