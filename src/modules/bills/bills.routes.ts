@@ -7,6 +7,7 @@ import {
   billListQuerySchema,
   createBillBodySchema,
   createBillPaymentBodySchema,
+  lockBodySchema,
   releaseBillAmountBodySchema,
   updateBillBodySchema,
   updateBillPaymentBodySchema,
@@ -59,6 +60,19 @@ export const billsRoutes = new Elysia({ prefix: "/bills" })
     { params: t.Object({ id: t.String() }), requireAuth: true },
   )
   .post(
+    "/:id/lock",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await billsService.setLocked(params.id, body.locked, currentUser.id), body.locked ? "Bill locked" : "Bill unlocked");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to change the lock") };
+      }
+    },
+    { params: t.Object({ id: t.String() }), body: lockBodySchema, requireRole: ["super_admin", "admin"] },
+  )
+  .post(
     "/:id/release",
     async ({ params, body, currentUser, set }) => {
       try {
@@ -83,7 +97,7 @@ export const billsRoutes = new Elysia({ prefix: "/bills" })
   )
   .patch(
     "/:id/payments/:paymentId",
-    ({ params, body, set }) => billsController.updatePaymentStatus({ params, body, set }),
+    ({ params, body, currentUser, set }) => billsController.updatePaymentStatus({ params, body, currentUser, set }),
     {
       params: t.Object({ id: t.String(), paymentId: t.String() }),
       body: updateBillPaymentBodySchema,

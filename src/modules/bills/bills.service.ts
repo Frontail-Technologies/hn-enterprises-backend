@@ -1,8 +1,9 @@
-import { and, count, eq, getTableColumns, ilike, sql } from "drizzle-orm";
+import { and, count, eq, getTableColumns, ilike, ne, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { billPayments, bills, projects } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
+import { assertUnlocked, auditService, lockValues } from "@services";
 import { buildPaginationMeta, cleanObject, parsePagination, round, toSearchPattern } from "@utils";
 import type {
   BillListQuery,
@@ -38,12 +39,93 @@ export function netPayable(bill: BillMoney) {
 export const NET_PAYABLE_SQL = sql`(${bills.totalAmount} + ${bills.tax} - ${bills.tdsIncome} - ${bills.tdsGst} - ${bills.prs}
   - (${bills.bankGuarantee} - ${bills.bgReleased}) - (${bills.holdAmount} - ${bills.holdReleased}))`;
 
+/** Still to receive, in SQL. */
+export const PENDING_SQL = sql`(${NET_PAYABLE_SQL} - ${bills.paidAmount})`;
+
+/** Clients round what they pay: less than this (rupees) left over counts as fully received. */
+const SETTLED_BELOW = 5;
+
+/**
+ * The status to show and count. The stored one is set by hand, so a bill past
+ * its due date with money pending counts as overdue, and a fully received one
+ * as completed, whatever was picked. Drafts stay drafts.
+ */
+export const BILL_STATUS_SQL = sql<(typeof bills.$inferSelect)["status"]>`(CASE
+  WHEN ${bills.status} = 'draft' THEN 'draft'
+  WHEN ${PENDING_SQL} < ${sql.raw(String(SETTLED_BELOW))} THEN 'completed'
+  WHEN ${bills.status} = 'overdue' THEN 'overdue'
+  WHEN (${bills.dueDate} AT TIME ZONE 'Asia/Kolkata')::date < (now() AT TIME ZONE 'Asia/Kolkata')::date THEN 'overdue'
+  ELSE ${bills.status}::text END)`;
+
+/** Shared by list() and summary(), so the cards always describe the rows. */
+function listConditions(query: BillListQuery) {
+  const searchPattern = toSearchPattern(query.search);
+  return [
+    eq(bills.billType, query.billingType ?? "standard"),
+    query.projectId ? eq(bills.projectId, query.projectId) : undefined,
+    query.status ? sql`${BILL_STATUS_SQL} = ${query.status}` : undefined,
+    searchPattern ? ilike(bills.billNumber, searchPattern) : undefined,
+  ];
+}
+
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+/** The bill, locked against parallel changes for this transaction; refused when an admin has locked it. */
+async function getEditableBill(tx: Tx, id: string) {
+  const [bill] = await tx.select().from(bills).where(eq(bills.id, id)).limit(1).for("update");
+  if (!bill) throw new Error("Bill not found");
+  assertUnlocked(bill, "bill");
+  return bill;
+}
+
+/** Money received or on its way (cheques not cleared yet), without bounced payments. */
+async function committedAmount(tx: Tx, billId: string, exceptPaymentId?: string) {
+  const [row] = await tx
+    .select({ value: sql<string>`coalesce(sum(${billPayments.amount}), 0)` })
+    .from(billPayments)
+    .where(
+      and(
+        eq(billPayments.billId, billId),
+        ne(billPayments.status, "bounced"),
+        exceptPaymentId ? ne(billPayments.id, exceptPaymentId) : undefined,
+      ),
+    );
+  return Number(row?.value ?? 0);
+}
+
+function assertFits(amount: number, net: number, committed: number) {
+  // Rounded to paise: 0.1 + 0.2 is slightly more than 0.3 in floating point.
+  const remaining = round(net - committed);
+  if (amount > remaining) throw new Error(`Payment of ${amount} exceeds the remaining balance of ${remaining}`);
+}
+
+/** Received = cleared payments only; the status follows it. */
+async function refreshReceived(tx: Tx, before: typeof bills.$inferSelect, userId: string) {
+  const [bill] = await tx
+    .update(bills)
+    .set({
+      paidAmount: sql`(SELECT coalesce(sum(p.amount), 0) FROM bill_payments p WHERE p.bill_id = ${before.id}::uuid AND p.status = 'cleared')`,
+      updatedBy: userId,
+      updatedAt: new Date(),
+    })
+    .where(eq(bills.id, before.id))
+    .returning();
+  const settled = (row: typeof before) => netPayable(row) - Number(row.paidAmount) < SETTLED_BELOW;
+  const status = settled(bill)
+    ? "completed"
+    : bill.status === "draft" || (bill.status === "completed" && settled(before))
+      ? "submitted"
+      : bill.status;
+  if (status !== bill.status) await tx.update(bills).set({ status }).where(eq(bills.id, bill.id));
+}
+
 function withPendingAmount<T extends BillMoney>(bill: T) {
   const net = netPayable(bill);
   return {
     ...bill,
     netPayable: net,
     pendingAmount: round(net - n(bill.paidAmount)),
+    isSettled: net - n(bill.paidAmount) < SETTLED_BELOW,
     bgHeld: round(n(bill.bankGuarantee) - n(bill.bgReleased)),
     holdHeld: round(n(bill.holdAmount) - n(bill.holdReleased)),
   };
@@ -73,20 +155,11 @@ export const billsService = {
   async list(query: BillListQuery) {
     const db = getDb();
     const { page, limit, offset } = parsePagination(query);
-    const searchPattern = toSearchPattern(query.search);
-
-    const conditions = [
-      eq(bills.billType, query.billingType ?? "standard"),
-      query.projectId ? eq(bills.projectId, query.projectId) : undefined,
-      query.status ? eq(bills.status, query.status) : undefined,
-      searchPattern ? ilike(bills.billNumber, searchPattern) : undefined,
-    ].filter((condition): condition is NonNullable<typeof condition> => Boolean(condition));
-
-    const where = conditions.length ? and(...conditions) : undefined;
+    const where = and(...listConditions(query));
 
     const [rows, [{ value: total }]] = await Promise.all([
       db
-        .select({ ...getTableColumns(bills), projectName: projects.name })
+        .select({ ...getTableColumns(bills), projectName: projects.name, displayStatus: BILL_STATUS_SQL })
         .from(bills)
         .leftJoin(projects, eq(bills.projectId, projects.id))
         .where(where)
@@ -102,23 +175,16 @@ export const billsService = {
   /** Dataset-wide billing totals for the stat cards, honoring the same filters as list(). */
   async summary(query: BillListQuery) {
     const db = getDb();
-    const searchPattern = toSearchPattern(query.search);
-
-    const conditions = [
-      eq(bills.billType, query.billingType ?? "standard"),
-      query.projectId ? eq(bills.projectId, query.projectId) : undefined,
-      query.status ? eq(bills.status, query.status) : undefined,
-      searchPattern ? ilike(bills.billNumber, searchPattern) : undefined,
-    ].filter((condition): condition is NonNullable<typeof condition> => Boolean(condition));
-
-    const where = conditions.length ? and(...conditions) : undefined;
+    // Drafts are not billed yet: left out of the totals unless they are what is being listed.
+    const where = and(...listConditions(query), query.status === "draft" ? undefined : ne(bills.status, "draft"));
 
     const [row] = await db
       .select({
-        billed: sql<string>`coalesce(sum(${bills.totalAmount}), 0)`,
+        // With tax, like every other figure: billed = received + pending + TDS + PRS + bank guarantee + hold.
+        billed: sql<string>`coalesce(sum(${bills.totalAmount} + ${bills.tax}), 0)`,
         received: sql<string>`coalesce(sum(${bills.paidAmount}), 0)`,
-        pending: sql<string>`coalesce(sum(${NET_PAYABLE_SQL} - ${bills.paidAmount}), 0)`,
-        overdue: sql<string>`coalesce(sum(case when ${bills.status} = 'overdue' then ${NET_PAYABLE_SQL} - ${bills.paidAmount} else 0 end), 0)`,
+        pending: sql<string>`coalesce(sum(${PENDING_SQL}), 0)`,
+        overdue: sql<string>`coalesce(sum(case when ${BILL_STATUS_SQL} = 'overdue' then ${PENDING_SQL} else 0 end), 0)`,
         tds: sql<string>`coalesce(sum(${bills.tdsIncome} + ${bills.tdsGst}), 0)`,
         prs: sql<string>`coalesce(sum(${bills.prs}), 0)`,
         bgHeld: sql<string>`coalesce(sum(${bills.bankGuarantee} - ${bills.bgReleased}), 0)`,
@@ -141,7 +207,8 @@ export const billsService = {
 
   async get(id: string, billingType: "standard" | "hn" = "standard") {
     const bill = await getBillOrThrow(id, billingType);
-    return withPendingAmount(bill);
+    const [row] = await getDb().select({ displayStatus: BILL_STATUS_SQL }).from(bills).where(eq(bills.id, id));
+    return { ...withPendingAmount(bill), displayStatus: row?.displayStatus ?? bill.status };
   },
 
   async create(input: CreateBillBody, userId: string) {
@@ -171,9 +238,6 @@ export const billsService = {
   },
 
   async update(id: string, input: UpdateBillBody, userId: string) {
-    await getBillOrThrow(id);
-    const db = getDb();
-
     const patch = cleanObject({
       projectId: input.projectId,
       billNumber: input.billNumber,
@@ -185,28 +249,51 @@ export const billsService = {
       remarks: input.remarks,
     });
 
-    const [bill] = await db
-      .update(bills)
-      .set({
-        ...patch,
-        ...(input.billNumber ? { normalizedBillNumber: normalizeKey(input.billNumber) } : {}),
-        ...deductionValues(input),
-        // An empty list is a real value (all photos removed), so it bypasses cleanObject.
-        ...(input.attachments ? { attachments: input.attachments } : {}),
-        updatedBy: userId,
-        updatedAt: new Date(),
-      })
-      .where(eq(bills.id, id))
-      .returning();
+    const bill = await getDb().transaction(async (tx) => {
+      await getEditableBill(tx, id);
+      const [updated] = await tx
+        .update(bills)
+        .set({
+          ...patch,
+          ...(input.billNumber ? { normalizedBillNumber: normalizeKey(input.billNumber) } : {}),
+          ...deductionValues(input),
+          // An empty list is a real value (all photos removed), so it bypasses cleanObject.
+          ...(input.attachments ? { attachments: input.attachments } : {}),
+          updatedBy: userId,
+          updatedAt: new Date(),
+        })
+        .where(eq(bills.id, id))
+        .returning();
+      return updated;
+    });
 
     if (!bill) throw new Error("Unable to update bill");
     return withPendingAmount(bill);
   },
 
+  /** Lock (nobody can change or delete the bill or its payments) or unlock. */
+  async setLocked(id: string, locked: boolean, userId: string) {
+    const [bill] = await getDb()
+      .update(bills)
+      .set(await lockValues(locked, userId))
+      .where(eq(bills.id, id))
+      .returning();
+    if (!bill) throw new Error("Bill not found");
+    await auditService.log({
+      userId,
+      module: "Billing",
+      action: locked ? "Locked Bill" : "Unlocked Bill",
+      recordId: id,
+      description: `${locked ? "Locked" : "Unlocked"} bill ${bill.billNumber}`,
+      projectId: bill.projectId,
+    });
+    return withPendingAmount(bill);
+  },
+
   /** The bill and its received payments go to the recycle bin (30 days). */
   async delete(id: string, userId: string) {
-    await getBillOrThrow(id);
     await getDb().transaction(async (tx) => {
+      await getEditableBill(tx, id);
       await snapshotRecords(tx, "bill", [id], userId);
       await tx.delete(bills).where(eq(bills.id, id));
     });
@@ -226,18 +313,10 @@ export const billsService = {
     const db = getDb();
 
     return db.transaction(async (tx) => {
-      const [bill] = await tx.select().from(bills).where(eq(bills.id, billId)).limit(1);
-      if (!bill) throw new Error("Bill not found");
-
-      const totalPayable = netPayable(bill);
-      const currentPaid = Number(bill.paidAmount);
+      const bill = await getEditableBill(tx, billId);
       const newPayment = round(Number(input.amount));
-
-      // Rounded to paise: 0.1 + 0.2 is slightly more than 0.3 in floating point.
-      const remaining = round(totalPayable - currentPaid);
-      if (newPayment > remaining) {
-        throw new Error(`Payment of ${newPayment} exceeds the remaining balance of ${remaining}`);
-      }
+      // A bounced payment brings no money, so it can't exceed anything.
+      if (input.status !== "bounced") assertFits(newPayment, netPayable(bill), await committedAmount(tx, billId));
 
       const [payment] = await tx
         .insert(billPayments)
@@ -255,25 +334,7 @@ export const billsService = {
 
       if (!payment) throw new Error("Unable to record payment");
 
-      const [updatedBill] = await tx
-        .update(bills)
-        .set({
-          paidAmount: sql`${bills.paidAmount} + ${newPayment}`,
-          updatedBy: userId,
-          updatedAt: new Date(),
-        })
-        .where(eq(bills.id, billId))
-        .returning();
-
-      const newPaidAmount = Number(updatedBill.paidAmount);
-      const newTotalPayable = netPayable(updatedBill);
-      const nextStatus =
-        newPaidAmount >= newTotalPayable ? "completed" : updatedBill.status === "draft" ? "submitted" : updatedBill.status;
-
-      if (updatedBill.status !== nextStatus) {
-        await tx.update(bills).set({ status: nextStatus }).where(eq(bills.id, billId));
-      }
-
+      await refreshReceived(tx, bill, userId);
       return payment;
     });
   },
@@ -289,8 +350,7 @@ export const billsService = {
   ) {
     const db = getDb();
     return db.transaction(async (tx) => {
-      const [bill] = await tx.select().from(bills).where(eq(bills.id, billId)).limit(1);
-      if (!bill) throw new Error("Bill not found");
+      const bill = await getEditableBill(tx, billId);
       const amount = round(input.amount);
       const held = round(input.kind === "bg" ? n(bill.bankGuarantee) - n(bill.bgReleased) : n(bill.holdAmount) - n(bill.holdReleased));
       const label = input.kind === "bg" ? "Bank guarantee" : "Hold amount";
@@ -324,17 +384,19 @@ export const billsService = {
     });
   },
 
-  async updatePaymentStatus(billId: string, paymentId: string, status: BillPaymentStatus) {
-    const db = getDb();
-    await getBillOrThrow(billId);
-
-    const [payment] = await db
-      .update(billPayments)
-      .set({ status, updatedAt: new Date() })
-      .where(and(eq(billPayments.id, paymentId), eq(billPayments.billId, billId)))
-      .returning();
-
-    if (!payment) throw new Error("Payment not found");
-    return payment;
+  /** Only cleared payments count as received, so the bill's figures follow the new status. */
+  async updatePaymentStatus(billId: string, paymentId: string, status: BillPaymentStatus, userId: string) {
+    return getDb().transaction(async (tx) => {
+      const bill = await getEditableBill(tx, billId);
+      const ofBill = and(eq(billPayments.id, paymentId), eq(billPayments.billId, billId));
+      const [existing] = await tx.select().from(billPayments).where(ofBill).limit(1);
+      if (!existing) throw new Error("Payment not found");
+      if (existing.status === "bounced" && status !== "bounced") {
+        assertFits(Number(existing.amount), netPayable(bill), await committedAmount(tx, billId, paymentId));
+      }
+      const [payment] = await tx.update(billPayments).set({ status, updatedAt: new Date() }).where(ofBill).returning();
+      await refreshReceived(tx, bill, userId);
+      return payment;
+    });
   },
 };

@@ -56,6 +56,8 @@ export const updateBillPaymentBodySchema = t.Object({
 });
 
 /** Client paid out part of the bank guarantee or the held amount. */
+export const lockBodySchema = t.Object({ locked: t.Boolean() });
+
 export const releaseBillAmountBodySchema = t.Object({
   kind: t.Union([t.Literal("bg"), t.Literal("hold")]),
   amount: t.Number({ exclusiveMinimum: 0 }),

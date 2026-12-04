@@ -190,7 +190,7 @@ async function getWorkTotals(projectId: string) {
     `),
     db.execute<{ bills: number; billed: string; paid: string; net: string; tds: string; bgHeld: string; holdHeld: string }>(sql`
       SELECT COUNT(*)::int AS bills,
-             COALESCE(SUM(total_amount), 0) AS billed,
+             COALESCE(SUM(total_amount + tax), 0) AS billed,
              COALESCE(SUM(paid_amount), 0) AS paid,
              COALESCE(SUM(total_amount + tax - tds_income - tds_gst - prs - (bank_guarantee - bg_released) - (hold_amount - hold_released)), 0) AS net,
              COALESCE(SUM(tds_income + tds_gst), 0) AS tds,

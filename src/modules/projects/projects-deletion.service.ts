@@ -1,4 +1,4 @@
-import { count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import {
   auditLogs,
@@ -31,6 +31,16 @@ import type {
   DeleteImpactDependencyConfig,
   DeleteImpactResult,
 } from "../deletion/deletion.types";
+
+/** Deleting a project deletes its bills, so a locked bill blocks it. */
+export async function assertNoLockedBills(tx: DbHandle, projectIds: string[]) {
+  const [locked] = await tx
+    .select({ billNumber: bills.billNumber })
+    .from(bills)
+    .where(and(inArray(bills.projectId, projectIds), isNotNull(bills.lockedAt)))
+    .limit(1);
+  if (locked) throw new EntityInUseError(`Bill ${locked.billNumber} is locked. Unlock the project's bills before deleting the project.`);
+}
 
 /**
  * Detach expenses and material entries from the projects' sites, customers
@@ -357,6 +367,7 @@ export const projectsDeletionService = {
       // ON DELETE CASCADE; payments/materialTransactions/auditLogs/staff are ON DELETE SET
       // NULL (detach), so they're left alone here.
       // Copy everything the delete removes or detaches to the recycle bin first.
+      await assertNoLockedBills(tx, [projectId]);
       await snapshotRecords(tx, "project", [projectId], userId);
       await detachProjectLinks(tx, [projectId]);
       await tx.delete(sitePlans).where(eq(sitePlans.projectId, projectId));

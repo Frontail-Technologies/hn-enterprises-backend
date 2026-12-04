@@ -58,6 +58,9 @@ export const bills = pgTable(
     status: billStatusEnum("status").notNull().default("draft"),
     remarks: text("remarks"),
     attachments: jsonb("attachments").$type<BillAttachment[]>().notNull().default([]),
+    /** Locked by an admin: nobody can edit or delete it until it is unlocked (null = not locked). */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lockedByName: text("locked_by_name"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

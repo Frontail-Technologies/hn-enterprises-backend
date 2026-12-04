@@ -117,14 +117,17 @@ export const billsController = {
   async updatePaymentStatus({
     params,
     body,
+    currentUser,
     set,
   }: {
     params: { id: string; paymentId: string };
     body: UpdateBillPaymentBody;
+    currentUser: AuthTokenPayload | null;
     set: SetContext;
   }) {
     try {
-      const payment = await billsService.updatePaymentStatus(params.id, params.paymentId, body.status);
+      if (!currentUser) throw new Error("Authentication required");
+      const payment = await billsService.updatePaymentStatus(params.id, params.paymentId, body.status, currentUser.id);
       return ok(payment, "Payment status updated");
     } catch (error) {
       set.status = statusFromError(error);

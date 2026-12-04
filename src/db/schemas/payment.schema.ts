@@ -56,6 +56,9 @@ export const payments = pgTable(
     createdById: uuid("submitted_by").references(() => users.id, { onDelete: "set null" }),
     createdByNameSnapshot: text("created_by_name_snapshot"),
     approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    /** Locked by an admin: nobody can edit or delete it until it is unlocked (null = not locked). */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lockedByName: text("locked_by_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -1,5 +1,6 @@
 import { Elysia, t } from "elysia";
 import { auth } from "@plugins";
+import { errorMessage, ok, statusFromError } from "@utils";
 import { paymentsController, paymentsImportController } from "./payments.controller";
 import {
   createPaymentBodySchema,
@@ -8,6 +9,7 @@ import {
   paymentSummaryQuerySchema,
   updatePaymentBodySchema,
 } from "./payments.schema";
+import { paymentsService } from "./payments.service";
 
 export const paymentsRoutes = new Elysia({ prefix: "/payments" })
   .use(auth)
@@ -95,6 +97,19 @@ export const paymentsRoutes = new Elysia({ prefix: "/payments" })
       body: updatePaymentBodySchema,
       requireAuth: true,
     },
+  )
+  .post(
+    "/:id/lock",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await paymentsService.setLocked(params.id, body.locked, currentUser.id), body.locked ? "Expense locked" : "Expense unlocked");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to change the lock") };
+      }
+    },
+    { params: t.Object({ id: t.String() }), body: t.Object({ locked: t.Boolean() }), requireRole: ["super_admin", "admin"] },
   )
   .delete(
     "/:id",

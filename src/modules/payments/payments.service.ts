@@ -5,7 +5,7 @@ import { customers, payments, paymentCategoryEnum, paymentStatusEnum, projectSit
 
 const supervisorUsers = alias(users, "supervisor_users");
 const createdByUsers = alias(users, "created_by_users");
-import { permissionService } from "@services";
+import { assertUnlocked, auditService, lockValues, permissionService } from "@services";
 import { activityService } from "@modules/activity/activity.service";
 import { expenseTitle } from "@modules/activity/activity.catalog";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
@@ -200,6 +200,8 @@ export const paymentsService = {
       supervisorName: sql<string | null>`coalesce(${supervisorUsers.name}, ${payments.supervisorNameSnapshot})`,
       createdById: payments.createdById,
       createdByName: sql<string | null>`coalesce(${createdByUsers.name}, ${payments.createdByNameSnapshot})`,
+      lockedAt: payments.lockedAt,
+      lockedByName: payments.lockedByName,
     };
 
     const [rows, [{ value: total }]] = await Promise.all([
@@ -269,6 +271,8 @@ export const paymentsService = {
               supervisorName: sql<string | null>`coalesce(${supervisorUsers.name}, ${payments.supervisorNameSnapshot})`,
               createdById: payments.createdById,
               createdByName: sql<string | null>`coalesce(${createdByUsers.name}, ${payments.createdByNameSnapshot})`,
+              lockedAt: payments.lockedAt,
+              lockedByName: payments.lockedByName,
             })
             .from(payments)
             .leftJoin(customers, eq(payments.customerId, customers.id))
@@ -465,6 +469,7 @@ export const paymentsService = {
         throw new Error("You do not have permission to record this category of expense");
       }
     }
+    assertUnlocked(existing, "expense");
     const db = getDb();
 
     const isApprovalTransition =
@@ -512,10 +517,11 @@ export const paymentsService = {
         ...(isApprovalTransition ? { approvedBy: currentUser.id } : {}),
         updatedAt: new Date(),
       })
-      .where(eq(payments.id, id))
+      // Also checked here: it may have been locked since it was read above.
+      .where(and(eq(payments.id, id), isNull(payments.lockedAt)))
       .returning();
 
-    if (!payment) throw new Error("Unable to update payment");
+    if (!payment) throw new Error("This expense was locked or removed while you were editing it");
 
     const statusChanged = input.status !== undefined && input.status !== existing.status;
     await activityService.record({
@@ -545,14 +551,35 @@ export const paymentsService = {
     return payment;
   },
 
+  /** Lock (nobody can edit or delete the expense, its supervisor included) or unlock. */
+  async setLocked(id: string, locked: boolean, userId: string) {
+    const [payment] = await getDb()
+      .update(payments)
+      .set(await lockValues(locked, userId))
+      .where(eq(payments.id, id))
+      .returning();
+    if (!payment) throw new Error("Payment not found");
+    await auditService.log({
+      userId,
+      module: "Payments",
+      action: locked ? "Locked Expense" : "Unlocked Expense",
+      recordId: id,
+      description: `${locked ? "Locked" : "Unlocked"} expense of ${payment.amount}${payment.purpose ? ` (${payment.purpose})` : ""}`,
+      projectId: payment.projectId,
+    });
+    return payment;
+  },
+
   async remove(id: string, userId: string) {
     const existing = await getPaymentOrThrow(id);
+    assertUnlocked(existing, "expense");
     if (existing.status === "approved") {
       throw new Error("Approved payments cannot be deleted. Please create a Void transaction instead to offset it.");
     }
     await getDb().transaction(async (tx) => {
       await snapshotRecords(tx, "payment", [id], userId);
-      await tx.delete(payments).where(eq(payments.id, id));
+      const deleted = await tx.delete(payments).where(and(eq(payments.id, id), isNull(payments.lockedAt))).returning({ id: payments.id });
+      if (!deleted.length) throw new Error("This expense is locked. An admin must unlock it before it can be deleted.");
     });
   },
 };

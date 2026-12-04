@@ -5,7 +5,7 @@ import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 import { auditService } from "@services";
 import { buildPaginationMeta, cleanObject, parsePagination, toSearchPattern } from "@utils";
-import { detachProjectLinks, projectsDeletionService } from "./projects-deletion.service";
+import { assertNoLockedBills, detachProjectLinks, projectsDeletionService } from "./projects-deletion.service";
 import { ensureProjectMembers, inProjects } from "./project-access.service";
 import type {
   CreateProjectBody,
@@ -239,6 +239,7 @@ export const projectsService = {
         tx.select({ value: count() }).from(customers).where(inArray(customers.projectId, resolvedIds)),
       ]);
 
+      await assertNoLockedBills(tx, resolvedIds);
       await snapshotRecords(tx, "project", resolvedIds, userId);
       await detachProjectLinks(tx, resolvedIds);
       await tx.delete(sitePlans).where(inArray(sitePlans.projectId, resolvedIds));

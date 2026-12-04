@@ -1,4 +1,4 @@
-import { count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import {
   complaints,
@@ -46,6 +46,12 @@ async function removeOptionalRows(tx: DbHandle, customerIds: string[], options: 
   await tx.delete(dprRecords).where(inArray(dprRecords.customerId, customerIds));
   await tx.delete(sitePlans).where(inArray(sitePlans.customerId, customerIds));
   if (options.deletePayments) {
+    const [locked] = await tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(and(inArray(payments.customerId, customerIds), isNotNull(payments.lockedAt)))
+      .limit(1);
+    if (locked) throw new EntityInUseError("Some of these expenses are locked. Unlock them first, or keep the expenses when deleting.");
     await tx.delete(payments).where(inArray(payments.customerId, customerIds));
   } else {
     await tx
