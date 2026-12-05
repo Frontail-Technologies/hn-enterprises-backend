@@ -12,6 +12,7 @@ import type {
   CreateBillBody,
   CreateBillPaymentBody,
   UpdateBillBody,
+  UpdateBillPaymentBody,
 } from "./bills.types";
 
 type BillMoney = {
@@ -119,6 +120,13 @@ async function refreshReceived(tx: Tx, before: typeof bills.$inferSelect, userId
       ? "submitted"
       : bill.status;
   if (status !== bill.status) await tx.update(bills).set({ status }).where(eq(bills.id, bill.id));
+}
+
+/** A payment recorded by "release" of the bank guarantee or the held amount (its remarks start with this). */
+function releaseKind(remarks: string | null): "bg" | "hold" | null {
+  if (remarks?.startsWith("Bank guarantee released")) return "bg";
+  if (remarks?.startsWith("Hold amount released")) return "hold";
+  return null;
 }
 
 function withPendingAmount<T extends BillMoney>(bill: T) {
@@ -387,19 +395,94 @@ export const billsService = {
     });
   },
 
-  /** Only cleared payments count as received, so the bill's figures follow the new status. */
-  async updatePaymentStatus(billId: string, paymentId: string, status: BillPaymentStatus, userId: string) {
+  /** Change a payment (only cleared payments count as received, so the bill's figures follow). */
+  async updatePayment(billId: string, paymentId: string, input: UpdateBillPaymentBody, userId: string) {
     return getDb().transaction(async (tx) => {
       const bill = await getEditableBill(tx, billId);
       const ofBill = and(eq(billPayments.id, paymentId), eq(billPayments.billId, billId));
       const [existing] = await tx.select().from(billPayments).where(ofBill).limit(1);
       if (!existing) throw new Error("Payment not found");
-      if (existing.status === "bounced" && status !== "bounced") {
-        assertFits(Number(existing.amount), netPayable(bill), await committedAmount(tx, billId, paymentId));
+
+      const onlyStatus = Object.entries(input).every(([key, value]) => key === "status" || value === undefined);
+      if (releaseKind(existing.remarks) && !onlyStatus) {
+        throw new Error("This payment is a bank guarantee / hold release. Delete it and record the release again to change it.");
       }
-      const [payment] = await tx.update(billPayments).set({ status, updatedAt: new Date() }).where(ofBill).returning();
+
+      const amount = input.amount === undefined ? Number(existing.amount) : round(Number(input.amount));
+      const status = input.status ?? existing.status;
+      const bringsMore = existing.status === "bounced" || amount > Number(existing.amount);
+      if (status !== "bounced" && bringsMore) {
+        assertFits(amount, netPayable(bill), await committedAmount(tx, billId, paymentId));
+      }
+
+      const [payment] = await tx
+        .update(billPayments)
+        .set(
+          cleanObject({
+            amount: input.amount === undefined ? undefined : String(amount),
+            paymentDate: input.paymentDate ? new Date(input.paymentDate) : undefined,
+            mode: input.mode,
+            status: input.status,
+            updatedAt: new Date(),
+          }),
+        )
+        .where(ofBill)
+        .returning();
+      // Text fields may be cleared, so they are set even when empty.
+      if (input.referenceNumber !== undefined || input.remarks !== undefined) {
+        await tx
+          .update(billPayments)
+          .set({
+            ...(input.referenceNumber !== undefined ? { referenceNumber: input.referenceNumber.trim() || null } : {}),
+            ...(input.remarks !== undefined ? { remarks: input.remarks.trim() || null } : {}),
+          })
+          .where(ofBill);
+      }
       await refreshReceived(tx, bill, userId);
+      if (!onlyStatus) {
+        await auditService.log({
+          userId,
+          module: "Billing",
+          action: "Updated Bill Payment",
+          recordId: billId,
+          description: `Changed a payment of ${existing.amount} on bill ${bill.billNumber}`,
+          projectId: bill.projectId,
+        });
+      }
       return payment;
+    });
+  },
+
+  /** Remove a payment; a bank guarantee / hold release goes back to "held". */
+  async deletePayment(billId: string, paymentId: string, userId: string) {
+    await getDb().transaction(async (tx) => {
+      const bill = await getEditableBill(tx, billId);
+      const ofBill = and(eq(billPayments.id, paymentId), eq(billPayments.billId, billId));
+      const [existing] = await tx.select().from(billPayments).where(ofBill).limit(1);
+      if (!existing) throw new Error("Payment not found");
+
+      await tx.delete(billPayments).where(ofBill);
+      const kind = releaseKind(existing.remarks);
+      if (kind) {
+        const amount = Number(existing.amount);
+        await tx
+          .update(bills)
+          .set(
+            kind === "bg"
+              ? { bgReleased: sql`greatest(${bills.bgReleased} - ${amount}, 0)` }
+              : { holdReleased: sql`greatest(${bills.holdReleased} - ${amount}, 0)` },
+          )
+          .where(eq(bills.id, billId));
+      }
+      await refreshReceived(tx, bill, userId);
+      await auditService.log({
+        userId,
+        module: "Billing",
+        action: "Deleted Bill Payment",
+        recordId: billId,
+        description: `Deleted a payment of ${existing.amount} (${existing.mode}) from bill ${bill.billNumber}`,
+        projectId: bill.projectId,
+      });
     });
   },
 };

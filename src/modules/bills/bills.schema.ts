@@ -51,8 +51,14 @@ export const createBillPaymentBodySchema = t.Object({
   remarks: t.Optional(t.String()),
 });
 
+/** Any of the fields; sending only `status` is the old status change. */
 export const updateBillPaymentBodySchema = t.Object({
-  status: billPaymentStatusSchema,
+  amount: t.Optional(t.Number({ exclusiveMinimum: 0 })),
+  paymentDate: t.Optional(t.String({ minLength: 1 })),
+  mode: t.Optional(t.String({ minLength: 1 })),
+  referenceNumber: t.Optional(t.String({ maxLength: 200 })),
+  status: t.Optional(billPaymentStatusSchema),
+  remarks: t.Optional(t.String()),
 });
 
 /** Client paid out part of the bank guarantee or the held amount. */

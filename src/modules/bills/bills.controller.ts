@@ -128,11 +128,30 @@ export const billsController = {
   }) {
     try {
       if (!currentUser) throw new Error("Authentication required");
-      const payment = await billsService.updatePaymentStatus(params.id, params.paymentId, body.status, currentUser.id);
-      return ok(payment, "Payment status updated");
+      const payment = await billsService.updatePayment(params.id, params.paymentId, body, currentUser.id);
+      return ok(payment, "Payment updated");
     } catch (error) {
       set.status = statusFromError(error);
-      return { success: false, message: errorMessage(error, "Unable to update payment status") };
+      return { success: false, message: errorMessage(error, "Unable to update the payment") };
+    }
+  },
+
+  async deletePayment({
+    params,
+    currentUser,
+    set,
+  }: {
+    params: { id: string; paymentId: string };
+    currentUser: AuthTokenPayload | null;
+    set: SetContext;
+  }) {
+    try {
+      if (!currentUser) throw new Error("Authentication required");
+      await billsService.deletePayment(params.id, params.paymentId, currentUser.id);
+      return ok(null, "Payment deleted");
+    } catch (error) {
+      set.status = statusFromError(error);
+      return { success: false, message: errorMessage(error, "Unable to delete the payment") };
     }
   },
 

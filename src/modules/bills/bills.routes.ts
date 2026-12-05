@@ -103,4 +103,12 @@ export const billsRoutes = new Elysia({ prefix: "/bills" })
       body: updateBillPaymentBodySchema,
       requireRole: ["super_admin", "admin"],
     },
+  )
+  .delete(
+    "/:id/payments/:paymentId",
+    ({ params, currentUser, set }) => billsController.deletePayment({ params, currentUser, set }),
+    {
+      params: t.Object({ id: t.String(), paymentId: t.String() }),
+      requireRole: ["super_admin", "admin"],
+    },
   );

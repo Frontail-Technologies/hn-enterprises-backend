@@ -168,6 +168,7 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "GET /bills/:id/payments": bill,
   "POST /bills/:id/payments": bill,
   "PATCH /bills/:id/payments/:paymentId": bill,
+  "DELETE /bills/:id/payments/:paymentId": bill,
 
   // Expenses
   "GET /payments": open,

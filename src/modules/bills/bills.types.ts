@@ -43,6 +43,4 @@ export type CreateBillPaymentBody = {
   remarks?: string;
 };
 
-export type UpdateBillPaymentBody = {
-  status: BillPaymentStatus;
-};
+export type UpdateBillPaymentBody = Partial<CreateBillPaymentBody>;
