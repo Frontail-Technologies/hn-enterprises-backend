@@ -5,6 +5,7 @@ import {
   auditLogs,
   billPayments,
   bills,
+  complaints,
   customers,
   materials,
   payments,
@@ -229,6 +230,16 @@ async function getFieldUpdatesCount(scope: Scope, range: { from: Date; to: Date 
   return row?.value ?? 0;
 }
 
+/** Complaints still waiting on the team (open or in progress), whenever they were raised. */
+async function getOpenComplaintsCount(scope: Scope) {
+  const [row] = await getDb()
+    .select({ value: count() })
+    .from(complaints)
+    .innerJoin(customers, eq(complaints.customerId, customers.id))
+    .where(and(inArray(complaints.status, ["open", "in_progress"]), inProjects(customers.projectId, scope)));
+  return row?.value ?? 0;
+}
+
 async function getAdminMetrics(
   scope: Scope,
   projectId: string | undefined,
@@ -256,6 +267,7 @@ async function getAdminMetrics(
     monthlyExpenses,
     dprPending,
     fieldUpdates,
+    openComplaints,
   ] = await Promise.all([
     getProjectsCount(scope),
     getOverdueBillsCount(scope),
@@ -267,6 +279,7 @@ async function getAdminMetrics(
     getMonthlyExpensesAmount(scope, range),
     getDprPendingCount(scope, range),
     getFieldUpdatesCount(scope, range),
+    getOpenComplaintsCount(scope),
   ]);
 
   const pendingApprovals = pendingSurveys + submittedPayments + submittedBills;
@@ -327,6 +340,13 @@ async function getAdminMetrics(
       value: String(fieldUpdates),
       helperText: "Site progress logged",
       href: `/dashboard/summary/field-updates?${periodQuery}`,
+    },
+    {
+      id: "open-complaints",
+      label: "Open Complaints",
+      value: String(openComplaints),
+      helperText: "Open / in progress",
+      href: "/complaints",
     },
   ];
   return companyWide ? metrics : metrics.filter((metric) => metric.id !== "stock-alerts");
