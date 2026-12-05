@@ -25,6 +25,10 @@ export const createUserBodySchema = t.Object({
 
 export const updateUserBodySchema = t.Object({
   name: t.Optional(t.String({ minLength: 1 })),
+  /** Login email; must be unique. Only a super admin can change an admin's or super admin's. */
+  email: t.Optional(t.String({ minLength: 3, maxLength: 254 })),
+  /** Login username; must be unique (same rule as email). */
+  username: t.Optional(t.String({ minLength: 1, maxLength: 64 })),
   mobile: t.Optional(t.String()),
   /** Profile photo URL from /uploads; "" removes it. */
   avatarUrl: t.Optional(t.String()),

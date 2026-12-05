@@ -25,6 +25,8 @@ export type CreateUserBody = {
 
 export type UpdateUserBody = {
   name?: string;
+  email?: string;
+  username?: string;
   mobile?: string;
   /** Profile photo URL; "" removes it. */
   avatarUrl?: string;

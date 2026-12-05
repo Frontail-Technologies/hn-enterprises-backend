@@ -1,6 +1,6 @@
-import { and, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { projects, staff, users, type userRoleEnum } from "@db/schema";
+import { passwordResetTokens, projects, staff, users, type userRoleEnum } from "@db/schema";
 import { forgetProjectAccess, setAdminProjects } from "@modules/projects/project-access.service";
 import {
   assertCanAssignRole,
@@ -15,6 +15,54 @@ import {
 import { usersDeletionService } from "./users-deletion.service";
 import type { CreateUserBody, ResetPasswordBody, UpdateUserBody, UserListQuery } from "./users.types";
 import { forgetAuthUser } from "@plugins";
+import { auditService } from "@services";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_PATTERN = /^[a-z0-9._-]+$/;
+
+/**
+ * New login email / username for an existing user: cleaned, checked, and unique.
+ * Only a super admin may change them on an admin or super admin account (otherwise
+ * an admin could point a super admin's email at themself and reset the password).
+ */
+async function loginChanges(
+  existing: { id: string; email: string; username: string; role: UserRole },
+  input: { email?: string; username?: string },
+  actorRole: UserRole,
+) {
+  const email = input.email === undefined ? undefined : input.email.toLowerCase().trim();
+  const username = input.username === undefined ? undefined : input.username.toLowerCase().trim();
+  const changes: { email?: string; username?: string } = {};
+  if (email !== undefined && email !== existing.email) {
+    if (!EMAIL_PATTERN.test(email)) throw new Error("Email is invalid");
+    changes.email = email;
+  }
+  if (username !== undefined && username !== existing.username) {
+    if (!USERNAME_PATTERN.test(username)) throw new Error("Username must be letters, numbers, dot, dash or underscore only");
+    changes.username = username;
+  }
+  if (!changes.email && !changes.username) return changes;
+  if ((existing.role === "super_admin" || existing.role === "admin") && actorRole !== "super_admin") {
+    throw new Error("Only super_admin can change the email or username of an admin or super admin");
+  }
+  const taken = [
+    changes.email ? eq(users.email, changes.email) : undefined,
+    changes.username ? eq(users.username, changes.username) : undefined,
+  ].filter(Boolean);
+  const [clash] = await getDb()
+    .select({ email: users.email, username: users.username })
+    .from(users)
+    .where(and(ne(users.id, existing.id), or(...taken)))
+    .limit(1);
+  if (clash) {
+    throw new Error(
+      changes.email && clash.email === changes.email
+        ? "Another user already exists with this email"
+        : "Another user already exists with this username",
+    );
+  }
+  return changes;
+}
 
 type UserRole = (typeof userRoleEnum.enumValues)[number];
 
@@ -170,6 +218,7 @@ export const usersService = {
   async update(id: string, input: UpdateUserBody, actor: { id: string; role: UserRole }) {
     if (input.role) assertCanAssignRole(actor.role, input.role);
     const existing = await getUserOrThrow(id);
+    const login = await loginChanges(existing, input, actor.role);
     const db = getDb();
     const role = input.role ?? existing.role;
     // Becoming an admin needs projects; an admin who becomes something else loses the assigned ones.
@@ -187,6 +236,7 @@ export const usersService = {
         role: input.role,
         status: input.status,
       }),
+      ...login,
       // cleanObject drops "" and null, so the photo is handled explicitly: "" removes it.
       ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl || null } : {}),
     };
@@ -199,10 +249,30 @@ export const usersService = {
         .returning();
       if (!updated) throw new Error("Unable to update user");
       if (projectIds) await setAdminProjects(tx, id, projectIds, actor.id);
+      // A reset link already sent to the old email must not work any more.
+      if (login.email) {
+        await tx
+          .update(passwordResetTokens)
+          .set({ usedAt: new Date() })
+          .where(and(eq(passwordResetTokens.userId, id), isNull(passwordResetTokens.usedAt)));
+      }
       return updated;
     });
     forgetAuthUser(id);
     forgetProjectAccess();
+    if (login.email || login.username) {
+      const parts = [
+        login.email ? `email ${existing.email} → ${login.email}` : null,
+        login.username ? `username ${existing.username} → ${login.username}` : null,
+      ].filter(Boolean);
+      await auditService.log({
+        userId: actor.id,
+        module: "Users",
+        action: "Changed login",
+        recordId: id,
+        description: `Changed ${existing.name}'s ${parts.join(", ")}`,
+      });
+    }
     return sanitizeUser(user);
   },
 
