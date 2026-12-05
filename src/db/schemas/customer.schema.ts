@@ -46,6 +46,28 @@ type CustomerSurveyPayload = {
   evidence?: Record<string, unknown>[];
 };
 
+export type IsometricDirection = "up" | "down" | "left" | "right" | "front" | "back";
+export type IsometricPipeSize = "1/2" | "3/4" | "1";
+export type IsometricItem = "valve" | "regulator" | "meter" | "appliance";
+
+/** One line of the isometric drawing: a pipe run, or an item at the point the pipe has reached. */
+export type IsometricStep =
+  | { id: string; kind: "pipe"; dir: IsometricDirection; length: number; size: IsometricPipeSize }
+  | { id: string; kind: IsometricItem; label?: string };
+
+/** The customer's GI isometric drawing, drawn by an admin from these steps. */
+export type CustomerIsometricDrawing = {
+  steps: IsometricStep[];
+  plumber?: string;
+  supervisor?: string;
+  elbow?: string;
+  clamp?: string;
+  nipple?: string;
+  notes?: string;
+  updatedAt?: string;
+  updatedByName?: string | null;
+};
+
 type CustomerGiMeasurementsPayload = {
   tfToRegulator?: string;
   inlet?: string;
@@ -237,6 +259,7 @@ export const customers = pgTable(
     status: customerStatusEnum("status").notNull().default("active"),
     survey: jsonb("survey").$type<CustomerSurveyPayload>(),
     giMeasurements: jsonb("gi_measurements").$type<CustomerGiMeasurementsPayload>(),
+    isometricDrawing: jsonb("isometric_drawing").$type<CustomerIsometricDrawing>(),
     valvesRegulators: jsonb("valves_regulators").$type<CustomerValvesRegulatorsPayload>(),
     fittingsAccessories: jsonb("fittings_accessories").$type<CustomerFittingsAccessoriesPayload>(),
     lmcPipelineWork: jsonb("lmc_pipeline_work").$type<CustomerLmcCivilPayload>(),
@@ -247,6 +270,9 @@ export const customers = pgTable(
     progressMilestones: jsonb("progress_milestones").$type<CustomerProgressMilestonesPayload>(),
     customFields: jsonb("custom_fields").$type<Record<string, unknown>>(),
     importedFields: jsonb("imported_fields").$type<Record<string, unknown>>(),
+    /** Admin lock: nobody edits the customer unless they open it with the lock's PIN (record_locks). */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lockedByName: text("locked_by_name"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

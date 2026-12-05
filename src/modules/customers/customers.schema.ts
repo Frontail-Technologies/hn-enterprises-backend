@@ -142,6 +142,34 @@ export const setSectionCompletionBodySchema = t.Object({
   completed: t.Boolean(),
 });
 
+const isometricText = t.Optional(t.String({ maxLength: 200 }));
+
+export const saveIsometricDrawingBodySchema = t.Object({
+  steps: t.Array(
+    t.Union([
+      t.Object({
+        id: t.String({ maxLength: 64 }),
+        kind: t.Literal("pipe"),
+        dir: t.Union(["up", "down", "left", "right", "front", "back"].map((value) => t.Literal(value))),
+        length: t.Number({ minimum: 0, maximum: 1000 }),
+        size: t.Union(["1/2", "3/4", "1"].map((value) => t.Literal(value))),
+      }),
+      t.Object({
+        id: t.String({ maxLength: 64 }),
+        kind: t.Union(["valve", "regulator", "meter", "appliance"].map((value) => t.Literal(value))),
+        label: isometricText,
+      }),
+    ]),
+    { maxItems: 200 },
+  ),
+  plumber: isometricText,
+  supervisor: isometricText,
+  elbow: isometricText,
+  clamp: isometricText,
+  nipple: isometricText,
+  notes: t.Optional(t.String({ maxLength: 1000 })),
+});
+
 export const createCustomerNoteBodySchema = t.Object({
   note: t.String({ minLength: 1 }),
 });

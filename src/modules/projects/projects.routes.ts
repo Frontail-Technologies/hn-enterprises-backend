@@ -1,5 +1,6 @@
 import { Elysia, t } from "elysia";
 import { auth } from "@plugins";
+import { lockGuard } from "@modules/locks/lock-guard";
 import { bulkDeleteByIdsBodySchema } from "@utils";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
@@ -82,6 +83,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
         supervisorIds: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
         plumberIds: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 500 })),
       }),
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -91,6 +93,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
       run(set, "Unable to remove member", () => projectMembersService.remove(params.id, params.memberId, (currentUser as AuthTokenPayload).id), "Removed from project"),
     {
       params: t.Object({ id: t.String({ format: "uuid" }), memberId: t.String({ format: "uuid" }) }),
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -101,6 +104,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     {
       params: t.Object({ id: t.String() }),
       body: updateProjectBodySchema,
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -117,6 +121,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     ({ params, currentUser, set }) => projectsController.delete({ params, currentUser, set }),
     {
       params: t.Object({ id: t.String() }),
+      beforeHandle: lockGuard("project", "delete"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -132,6 +137,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     {
       params: t.Object({ id: t.String() }),
       body: createProjectSiteBodySchema,
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -142,6 +148,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     {
       params: t.Object({ id: t.String(), siteId: t.String() }),
       body: updateProjectSiteBodySchema,
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -150,6 +157,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     ({ params, currentUser, set }) => projectsController.deleteSite({ params, currentUser, set }),
     {
       params: t.Object({ id: t.String(), siteId: t.String() }),
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -165,6 +173,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     {
       params: t.Object({ id: t.String() }),
       body: createProjectDocumentBodySchema,
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -173,6 +182,7 @@ export const projectsRoutes = new Elysia({ prefix: "/projects" })
     ({ params, set }) => projectsController.deleteDocument({ params, set }),
     {
       params: t.Object({ id: t.String(), documentId: t.String() }),
+      beforeHandle: lockGuard("project", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   );

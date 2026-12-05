@@ -148,6 +148,13 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "DELETE /customers/:id": customerParam,
   "DELETE /customers/:id/field": customerParam,
   "PATCH /customers/:id/sections/:sectionKey/completion": customerParam,
+  "PUT /customers/:id/isometric": customerParam,
+  // Locks (modules/locks): the route itself checks the record's project.
+  "GET /locks/:type/:id": open,
+  "POST /locks/:type/:id": open,
+  "POST /locks/:type/:id/open": open,
+  "POST /locks/:type/:id/pin": open,
+  "GET /locks/:type/:id/supervisors": open,
   "GET /customers/:id/lmc-pipes": customerParam,
   "PUT /customers/:id/lmc-pipes": customerParam,
   "GET /customers/:id/documents": customerParam,

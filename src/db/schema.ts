@@ -24,3 +24,4 @@ export * from "./schemas/recycle-bin.schema";
 export * from "./schemas/project-member.schema";
 export * from "./schemas/app-setting.schema";
 export * from "./schemas/ai-scan-log.schema";
+export * from "./schemas/record-lock.schema";

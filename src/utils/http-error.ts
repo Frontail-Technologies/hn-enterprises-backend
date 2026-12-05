@@ -44,6 +44,8 @@ export function statusFromError(error: unknown) {
   if (message.includes("not authorized")) return 403;
   if (message.includes("only admin") || message.includes("only super_admin")) return 403;
   if (message.includes("not found")) return 404;
+  // A locked record (services/record-lock.service.ts): the apps ask for the lock's PIN on 423.
+  if (message.includes(" is locked")) return 423;
   if (isKnownDomainError(error.message)) return 400;
   if (isOwnMessage(error)) return 400;
   return 500;

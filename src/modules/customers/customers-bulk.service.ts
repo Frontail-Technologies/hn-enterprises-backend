@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { customerNotes, customers, plumbers, projectSites, projects, users } from "@db/schema";
 import { isForeignKeyViolation, toEntityInUseError, toSearchPattern } from "@utils";
@@ -126,6 +126,18 @@ async function resolveSelectionIds(
   return rows.map((row) => row.id);
 }
 
+/** Bulk changes and deletes stop when a selected customer is locked by an admin. */
+async function assertNoneLocked(ids: string[]) {
+  const [row] = await getDb()
+    .select({ value: count() })
+    .from(customers)
+    .where(and(inArray(customers.id, ids), isNotNull(customers.lockedAt)));
+  const locked = Number(row?.value ?? 0);
+  if (locked) {
+    throw new Error(`${locked} of the selected customers ${locked === 1 ? "is" : "are"} locked. An admin must unlock ${locked === 1 ? "it" : "them"} first.`);
+  }
+}
+
 async function getPlumberNameOrThrow(plumberId: string) {
   const db = getDb();
   const [plumber] = await db.select({ name: plumbers.name, category: plumbers.category }).from(plumbers).where(eq(plumbers.id, plumberId)).limit(1);
@@ -161,6 +173,7 @@ export const customersBulkService = {
     const db = getDb();
     const ids = await resolveSelectionIds(selection, currentUser);
     if (!ids.length) return { count: 0 };
+    await assertNoneLocked(ids);
 
     // Pre-write plumber/project per row, so memberships are only added for
     // rows whose plumber (or project) actually changes.
@@ -368,6 +381,7 @@ export const customersBulkService = {
     const db = getDb();
     const ids = await resolveSelectionIds(selection, currentUser);
     if (!ids.length) return { count: 0 };
+    await assertNoneLocked(ids);
 
     const projectId = await resolveSharedProjectId(ids);
 

@@ -61,6 +61,9 @@ export const projects = pgTable(
     contractValue: numeric("contract_value", { precision: 14, scale: 2 }),
     projectManager: text("project_manager"),
     importedSource: jsonb("imported_source").$type<Record<string, unknown>>(),
+    /** Admin lock: nobody edits the project unless they open it with the lock's PIN (record_locks). */
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    lockedByName: text("locked_by_name"),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -5,7 +5,7 @@ import { customers, payments, paymentCategoryEnum, paymentStatusEnum, projectSit
 
 const supervisorUsers = alias(users, "supervisor_users");
 const createdByUsers = alias(users, "created_by_users");
-import { assertUnlocked, auditService, lockValues, permissionService } from "@services";
+import { assertEditable, assertUnlocked, auditService, permissionService, recordLockService } from "@services";
 import { activityService } from "@modules/activity/activity.service";
 import { expenseTitle } from "@modules/activity/activity.catalog";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
@@ -472,7 +472,8 @@ export const paymentsService = {
         throw new Error("You do not have permission to record this category of expense");
       }
     }
-    assertUnlocked(existing, "expense");
+    // Locked by an admin: only a user who opened it with the lock's PIN may change it (for the lock's time).
+    const openedWithPin = await assertEditable("expense", id, currentUser.id, existing);
     // Once submitted it is the admin's to review: its supervisor can only change a draft.
     const draftOnly = !permissionService.canManage(currentUser);
     if (draftOnly && existing.status !== "draft") {
@@ -526,7 +527,7 @@ export const paymentsService = {
         updatedAt: new Date(),
       })
       // Also checked here: it may have been locked or submitted since it was read above.
-      .where(and(eq(payments.id, id), isNull(payments.lockedAt), draftOnly ? eq(payments.status, "draft") : undefined))
+      .where(and(eq(payments.id, id), openedWithPin ? undefined : isNull(payments.lockedAt), draftOnly ? eq(payments.status, "draft") : undefined))
       .returning();
 
     if (!payment) throw new Error("This expense was submitted, locked or removed while you were editing it");
@@ -561,11 +562,8 @@ export const paymentsService = {
 
   /** Lock (nobody can edit or delete the expense, its supervisor included) or unlock. */
   async setLocked(id: string, locked: boolean, userId: string) {
-    const [payment] = await getDb()
-      .update(payments)
-      .set(await lockValues(locked, userId))
-      .where(eq(payments.id, id))
-      .returning();
+    await recordLockService.setLocked("expense", id, locked, userId);
+    const [payment] = await getDb().select().from(payments).where(eq(payments.id, id)).limit(1);
     if (!payment) throw new Error("Payment not found");
     await auditService.log({
       userId,

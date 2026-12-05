@@ -1,5 +1,6 @@
 import { Elysia, t } from "elysia";
 import { auth } from "@plugins";
+import { lockGuard } from "@modules/locks/lock-guard";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
 import { meterScanService } from "./meter-scan.service";
@@ -14,6 +15,7 @@ import {
   customerFilterOptionsQuerySchema,
   customerListQuerySchema,
   saveCustomerColumnsBodySchema,
+  saveIsometricDrawingBodySchema,
   setSectionCompletionBodySchema,
   updateCustomerBodySchema,
   updateCustomerWithPipeRecordsBodySchema,
@@ -88,7 +90,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         return { success: false, message: errorMessage(error, "Unable to delete the customer") };
       }
     },
-    { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin", "supervisor"] },
+    { params: t.Object({ id: t.String() }), beforeHandle: lockGuard("customer", "delete"), requireRole: ["super_admin", "admin", "supervisor"] },
   )
   // Mobile app: supervisors add a customer to one of their projects.
   .post(
@@ -133,6 +135,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       params: t.Object({ id: t.String() }),
       body: updateCustomerBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin", "supervisor"],
     },
   )
@@ -143,6 +146,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       params: t.Object({ id: t.String() }),
       body: updateCustomerWithPipeRecordsBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin", "supervisor"],
     },
   )
@@ -162,6 +166,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         deletePayments: t.Optional(t.String()),
         deleteMaterial: t.Optional(t.String()),
       }),
+      beforeHandle: lockGuard("customer", "delete"),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -172,7 +177,26 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       params: t.Object({ id: t.String(), sectionKey: t.String() }),
       body: setSectionCompletionBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin", "supervisor"],
+    },
+  )
+  .put(
+    "/:id/isometric",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await customersService.saveIsometricDrawing(params.id, body, currentUser), "Isometric drawing saved");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to save the isometric drawing") };
+      }
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: saveIsometricDrawingBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
+      requireRole: ["super_admin", "admin"],
     },
   )
   // Bulk operations (§15) - static paths, registered ahead of any future
@@ -214,6 +238,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       params: t.Object({ id: t.String() }),
       body: upsertLmcPipeRecordBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin", "supervisor"],
     },
   )
@@ -229,6 +254,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       params: t.Object({ id: t.String() }),
       body: createCustomerDocumentBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin", "supervisor"],
     },
   )
@@ -237,6 +263,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     ({ params, currentUser, set }) => customersController.deleteDocument({ params, currentUser, set }),
     {
       params: t.Object({ id: t.String(), documentId: t.String() }),
+      beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin"],
     },
   )

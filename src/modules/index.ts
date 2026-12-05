@@ -10,6 +10,7 @@ import { customersRoutes } from "./customers/customers.routes";
 import { dashboardRoutes } from "./dashboard/dashboard.routes";
 import { documentsRoutes } from "./documents/documents.routes";
 import { exportsRoutes } from "./exports/exports.routes";
+import { locksRoutes } from "./locks/locks.routes";
 import { masterImportRoutes } from "./master-import/master-import.routes";
 import { mastersRoutes } from "./masters/masters.routes";
 import { inventoryRoutes, materialsRoutes } from "./materials/materials.routes";
@@ -36,6 +37,7 @@ export const apiModules = new Elysia()
   .use(reportTemplatesRoutes)
   .use(recycleBinRoutes)
   .use(customersRoutes)
+  .use(locksRoutes)
   .use(uploadsRoutes)
   .use(usersRoutes)
   .use(attendanceRoutes)

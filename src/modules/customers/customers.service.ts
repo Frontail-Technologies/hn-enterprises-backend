@@ -30,6 +30,7 @@ import {
   type CustomerFilterColumnKey,
 } from "./customer-filter-columns";
 import type { AuthTokenPayload } from "@types";
+import type { CustomerIsometricDrawing } from "@db/schema";
 import type { FieldCustomerBody } from "./customers.schema";
 import type {
   CreateCustomerBody,
@@ -467,6 +468,38 @@ export const customersService = {
       sectionCompletion: evaluateCustomerCompletion(customer, customer.lmcPipeRecords),
       completionAudit: await buildCompletionAuditFor(customer),
     };
+  },
+
+  /** Replace the customer's isometric drawing (admins only; the route checks the role). */
+  async saveIsometricDrawing(id: string, drawing: Omit<CustomerIsometricDrawing, "updatedAt" | "updatedByName">, currentUser: AuthTokenPayload) {
+    await assertCustomerAccess(currentUser, id);
+    const existing = await getCustomerOrThrow(id);
+    const [editor] = await getDb().select({ name: users.name }).from(users).where(eq(users.id, currentUser.id)).limit(1);
+    const value: CustomerIsometricDrawing = {
+      ...drawing,
+      updatedAt: new Date().toISOString(),
+      updatedByName: editor?.name ?? null,
+    };
+    const [customer] = await getDb()
+      .update(customers)
+      .set({ isometricDrawing: value, updatedBy: currentUser.id, updatedAt: new Date() })
+      .where(eq(customers.id, id))
+      .returning({ isometricDrawing: customers.isometricDrawing });
+    await auditService.log({
+      userId: currentUser.id,
+      module: "Customers",
+      action: existing.isometricDrawing ? "Updated Isometric Drawing" : "Created Isometric Drawing",
+      recordId: id,
+      description: `${existing.isometricDrawing ? "Updated" : "Created"} the isometric drawing of ${existing.customerName ?? "a customer"}`,
+      projectId: existing.projectId,
+    });
+    await recordCustomerActivity(existing, {
+      actorId: currentUser.id,
+      action: existing.isometricDrawing ? "customer.isometric_updated" : "customer.isometric_created",
+      title: existing.isometricDrawing ? "Isometric drawing updated" : "Isometric drawing created",
+      description: `${drawing.steps.length} step${drawing.steps.length === 1 ? "" : "s"} in the drawing`,
+    });
+    return customer?.isometricDrawing ?? value;
   },
 
   async setSectionCompletion(

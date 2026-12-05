@@ -1,4 +1,4 @@
-import { and, count, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { bills, customers, dprRecords, projectDocuments, projects, projectSites, sitePlans, users } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
@@ -224,6 +224,13 @@ export const projectsService = {
       .from(projects)
       .where(inArray(projects.id, uniqueIds));
     if (!existing.length) return { count: 0 };
+    const [locked] = await db
+      .select({ value: count() })
+      .from(projects)
+      .where(and(inArray(projects.id, existing.map((row) => row.id)), isNotNull(projects.lockedAt)));
+    if (Number(locked?.value ?? 0)) {
+      throw new Error(`${locked?.value} of the selected projects ${Number(locked?.value) === 1 ? "is" : "are"} locked. An admin must unlock ${Number(locked?.value) === 1 ? "it" : "them"} first.`);
+    }
 
     const resolvedIds = existing.map((row) => row.id);
 

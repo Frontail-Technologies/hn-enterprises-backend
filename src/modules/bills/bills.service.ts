@@ -4,7 +4,7 @@ import { billPayments, bills, projects } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { inProjects } from "@modules/projects/project-access.service";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
-import { assertUnlocked, auditService, lockValues } from "@services";
+import { assertEditable, assertUnlocked, auditService, recordLockService } from "@services";
 import { buildPaginationMeta, cleanObject, parsePagination, round, toSearchPattern } from "@utils";
 import type {
   BillListQuery,
@@ -73,11 +73,15 @@ function listConditions(query: BillListQuery, projectIds: string[] | null) {
 
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
-/** The bill, locked against parallel changes for this transaction; refused when an admin has locked it. */
-async function getEditableBill(tx: Tx, id: string) {
+/**
+ * The bill, held against parallel changes for this transaction. Refused when an admin has
+ * locked it, unless this user opened it with the lock's PIN; a delete always needs it unlocked.
+ */
+async function getEditableBill(tx: Tx, id: string, userId: string, mode: "edit" | "delete" = "edit") {
   const [bill] = await tx.select().from(bills).where(eq(bills.id, id)).limit(1).for("update");
   if (!bill) throw new Error("Bill not found");
-  assertUnlocked(bill, "bill");
+  if (mode === "delete") assertUnlocked(bill, "bill");
+  else await assertEditable("bill", id, userId, bill);
   return bill;
 }
 
@@ -261,7 +265,7 @@ export const billsService = {
     });
 
     const bill = await getDb().transaction(async (tx) => {
-      await getEditableBill(tx, id);
+      await getEditableBill(tx, id, userId);
       const [updated] = await tx
         .update(bills)
         .set({
@@ -284,11 +288,8 @@ export const billsService = {
 
   /** Lock (nobody can change or delete the bill or its payments) or unlock. */
   async setLocked(id: string, locked: boolean, userId: string) {
-    const [bill] = await getDb()
-      .update(bills)
-      .set(await lockValues(locked, userId))
-      .where(eq(bills.id, id))
-      .returning();
+    await recordLockService.setLocked("bill", id, locked, userId);
+    const [bill] = await getDb().select().from(bills).where(eq(bills.id, id)).limit(1);
     if (!bill) throw new Error("Bill not found");
     await auditService.log({
       userId,
@@ -304,7 +305,7 @@ export const billsService = {
   /** The bill and its received payments go to the recycle bin (30 days). */
   async delete(id: string, userId: string) {
     await getDb().transaction(async (tx) => {
-      await getEditableBill(tx, id);
+      await getEditableBill(tx, id, userId, "delete");
       await snapshotRecords(tx, "bill", [id], userId);
       await tx.delete(bills).where(eq(bills.id, id));
     });
@@ -324,7 +325,7 @@ export const billsService = {
     const db = getDb();
 
     return db.transaction(async (tx) => {
-      const bill = await getEditableBill(tx, billId);
+      const bill = await getEditableBill(tx, billId, userId);
       const newPayment = round(Number(input.amount));
       // A bounced payment brings no money, so it can't exceed anything.
       if (input.status !== "bounced") assertFits(newPayment, netPayable(bill), await committedAmount(tx, billId));
@@ -361,7 +362,7 @@ export const billsService = {
   ) {
     const db = getDb();
     return db.transaction(async (tx) => {
-      const bill = await getEditableBill(tx, billId);
+      const bill = await getEditableBill(tx, billId, userId);
       const amount = round(input.amount);
       const held = round(input.kind === "bg" ? n(bill.bankGuarantee) - n(bill.bgReleased) : n(bill.holdAmount) - n(bill.holdReleased));
       const label = input.kind === "bg" ? "Bank guarantee" : "Hold amount";
@@ -398,7 +399,7 @@ export const billsService = {
   /** Change a payment (only cleared payments count as received, so the bill's figures follow). */
   async updatePayment(billId: string, paymentId: string, input: UpdateBillPaymentBody, userId: string) {
     return getDb().transaction(async (tx) => {
-      const bill = await getEditableBill(tx, billId);
+      const bill = await getEditableBill(tx, billId, userId);
       const ofBill = and(eq(billPayments.id, paymentId), eq(billPayments.billId, billId));
       const [existing] = await tx.select().from(billPayments).where(ofBill).limit(1);
       if (!existing) throw new Error("Payment not found");
@@ -456,7 +457,7 @@ export const billsService = {
   /** Remove a payment; a bank guarantee / hold release goes back to "held". */
   async deletePayment(billId: string, paymentId: string, userId: string) {
     await getDb().transaction(async (tx) => {
-      const bill = await getEditableBill(tx, billId);
+      const bill = await getEditableBill(tx, billId, userId);
       const ofBill = and(eq(billPayments.id, paymentId), eq(billPayments.billId, billId));
       const [existing] = await tx.select().from(billPayments).where(ofBill).limit(1);
       if (!existing) throw new Error("Payment not found");
