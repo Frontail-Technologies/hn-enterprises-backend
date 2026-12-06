@@ -23,6 +23,7 @@ import {
   type ProgressMilestoneKey,
 } from "./customer-completion";
 import { customersDeletionService, type CustomerDeleteOptions } from "./customers-deletion.service";
+import { pipeStages } from "./lmc-pipe-stages";
 import {
   checkSupervisorSectionChange,
   isReviewSection,
@@ -1028,9 +1029,7 @@ export const customersService = {
           layingDate: record.layingDate ? new Date(record.layingDate) : null,
           testingDate: record.testingDate ? new Date(record.testingDate) : null,
           purgingDate: record.purgingDate ? new Date(record.purgingDate) : null,
-          layingStatus: record.layingStatus ?? "not_started",
-          testingStatus: record.testingStatus ?? "not_started",
-          purgingStatus: record.purgingStatus ?? "not_started",
+          ...pipeStages(record),
           jointFittingDetails: record.jointFittingDetails || null,
           remarks: record.remarks || null,
           evidence: record.evidence,
@@ -1237,9 +1236,7 @@ export const customersService = {
           layingDate: record.layingDate ? new Date(record.layingDate) : null,
           testingDate: record.testingDate ? new Date(record.testingDate) : null,
           purgingDate: record.purgingDate ? new Date(record.purgingDate) : null,
-          layingStatus: record.layingStatus ?? "not_started",
-          testingStatus: record.testingStatus ?? "not_started",
-          purgingStatus: record.purgingStatus ?? "not_started",
+          ...pipeStages(record),
           jointFittingDetails: record.jointFittingDetails || null,
           remarks: record.remarks || null,
           evidence: record.evidence,
@@ -1331,9 +1328,7 @@ export const customersService = {
       layingDate: input.layingDate ? new Date(input.layingDate) : null,
       testingDate: input.testingDate ? new Date(input.testingDate) : null,
       purgingDate: input.purgingDate ? new Date(input.purgingDate) : null,
-      layingStatus: input.layingStatus ?? "not_started",
-      testingStatus: input.testingStatus ?? "not_started",
-      purgingStatus: input.purgingStatus ?? "not_started",
+      ...pipeStages(input),
       jointFittingDetails: input.jointFittingDetails || null,
       remarks: input.remarks || null,
       evidence: input.evidence,

@@ -231,6 +231,7 @@ export const lmcPipeStatusEnum = pgEnum("lmc_pipe_status", [
   "purging_completed",
   "not_required",
   "on_hold",
+  "testing_failed",
 ]);
 
 export const customers = pgTable(
