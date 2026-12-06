@@ -5,6 +5,7 @@ import { apiModules } from "@modules";
 import { uploadsStaticRoutes } from "@modules/uploads/uploads.static.routes";
 import { desktopUpdatesStaticRoutes } from "@modules/uploads/desktop-updates.static.routes";
 import { errorHandler, requestLogger } from "@plugins";
+import { startActivityRetention } from "@modules/activity/activity-retention";
 
 assertRequiredEnv();
 
@@ -26,3 +27,6 @@ const app = new Elysia()
   .listen({ hostname: HOST, port: PORT, idleTimeout: 255 });
 
 console.log(`HN Enterprises API running at ${app.server?.hostname}:${app.server?.port}`);
+
+// Recent Activity keeps 30 days.
+if (process.env.NODE_ENV !== "test") startActivityRetention();
