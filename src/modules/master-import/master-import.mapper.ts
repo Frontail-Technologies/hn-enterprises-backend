@@ -169,6 +169,40 @@ const HEADER_ALIASES: Record<string, FieldTarget> = {
   gcbilldone: "billingCompletion.gcBillDone",
   conversionbilldone: "billingCompletion.conversionBillDone",
   remark: "billingCompletion.remark",
+  // Headers as the client's MASTER SHEET writes them (sizes without "inch", its spellings).
+  tftoreguletor: "giMeasurements.tfToRegulator",
+  totalgipipe12: "giMeasurements.totalGiPipeHalfInch",
+  gipipe34: "giMeasurements.giPipeThreeQuarterInch",
+  gipipe1: "giMeasurements.giPipeOneInch",
+  isolationvalve12: "valvesRegulators.isolationValveHalfInch",
+  isolationvalve34: "valvesRegulators.isolationValveThreeQuarterInch",
+  isolationvalve1: "valvesRegulators.isolationValveOneInch",
+  appliancevalve12: "valvesRegulators.applianceValveHalfInch",
+  clamp12: "fittingsAccessories.clampHalfInch",
+  clamp312: "fittingsAccessories.clamp3InchToHalfInch",
+  elbow12: "fittingsAccessories.elbowHalfInch",
+  mfelbow12: "fittingsAccessories.mfElbowHalfInch",
+  socket12: "fittingsAccessories.socketHalfInch",
+  tee12: "fittingsAccessories.teeHalfInch",
+  nipple2: "fittingsAccessories.nipple2Inch",
+  nipple3: "fittingsAccessories.nipple3Inch",
+  nipple4: "fittingsAccessories.nipple4Inch",
+  reducerelbow3412: "fittingsAccessories.reducerElbowThreeQuarterToHalfInch",
+  "343": "fittingsAccessories.threeQuarterInchTo3Inch",
+  union12: "fittingsAccessories.unionHalfInch",
+  plug12: "fittingsAccessories.plugHalfInch",
+  extragi10mtrabouve: "fittingsAccessories.extraGiAbove10Metres",
+  extragi10mtrabove: "fittingsAccessories.extraGiAbove10Metres",
+  "4mtrundergc": "lmcPipelineWork.fourMetresUnderGc",
+  "4mtrabouvegc": "lmcPipelineWork.fourMetresAboveGc",
+  "4mtrabovegc": "lmcPipelineWork.fourMetresAboveGc",
+  tf12: "lmcPipelineWork.tfHalfInch",
+  tf1: "lmcPipelineWork.tfOneInch",
+  commisningdate: "commissioningConversion.commissioningDate",
+  reguletorpressure: "commissioningConversion.regulatorPressure",
+  jmrsubmitinpbg: "billingCompletion.jmrSubmittedInPbg",
+  gitestingdate: "giMeasurements.giTestingDate",
+  layingdate: "lmcPipe.20_mm.layingDate",
 };
 
 const PIPE_HEADER_ALIASES: Record<string, NormalizedLmcPipeRecord["pipeSize"]> = {
@@ -486,6 +520,11 @@ function extractCellValue(value: unknown): SheetCellValue {
 
 function resolveHeaderTarget(label: string): FieldTarget | null {
   const canonical = canonicalHeader(label);
+  // The MASTER SHEET has two of these: "TESTING /PURGING DATE" (the GI line, next to the
+  // installation date) and "TESTING/PURGING DATE" (the 20 mm LMC pipe, next to the laying date).
+  if (canonical === "testingpurgingdate") {
+    return /\s\/|\/\s/.test(label) ? "giMeasurements.giTestingDate" : "lmcPipe.20_mm.testingDate";
+  }
   const direct = HEADER_ALIASES[canonical];
   if (direct) return direct;
 
