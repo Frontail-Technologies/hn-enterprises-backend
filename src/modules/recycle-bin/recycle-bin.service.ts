@@ -53,8 +53,10 @@ export type RecycleBinItem = {
   related: Record<string, number>;
 };
 
-async function purgeExpired(db: Executor) {
-  await db.execute(sql`DELETE FROM deleted_records WHERE expires_at < now()`);
+/** Deletes recycle-bin items past their 30 days. Returns how many. */
+export async function purgeExpired(db: Executor) {
+  const rows = await db.execute<{ id: string }>(sql`DELETE FROM deleted_records WHERE expires_at < now() RETURNING id`);
+  return rows.length;
 }
 
 /** List (after dropping expired items); takes an executor so it can run inside a transaction. */
