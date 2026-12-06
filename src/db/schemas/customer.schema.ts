@@ -48,12 +48,12 @@ type CustomerSurveyPayload = {
 
 export type IsometricDirection = "up" | "down" | "left" | "right" | "front" | "back";
 export type IsometricPipeSize = "1/2" | "3/4" | "1";
-export type IsometricItem = "valve" | "regulator" | "meter" | "appliance";
+export type IsometricItem = "valve" | "regulator" | "meter" | "appliance" | "socket" | "union" | "plug" | "clamp" | "nipple";
 
 /** One line of the isometric drawing: a pipe run, or an item at the point the pipe has reached. */
 export type IsometricStep =
   | { id: string; kind: "pipe"; dir: IsometricDirection; length: number; size: IsometricPipeSize }
-  | { id: string; kind: IsometricItem; label?: string }
+  | { id: string; kind: IsometricItem; label?: string; variant?: string }
   /** A branch (tee): the next steps start from the end of step `from` ("" = the start point). */
   | { id: string; kind: "branch"; from: string };
 
