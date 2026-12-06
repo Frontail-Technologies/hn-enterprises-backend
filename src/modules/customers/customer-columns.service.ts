@@ -1,3 +1,4 @@
+import { isCustomerFilterColumnKey } from "./customer-filter-columns";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@db";
 import { customFieldDefinitions, userColumnPreferences } from "@db/schema";
@@ -23,6 +24,8 @@ export type ResolvedCustomerColumn = {
   width: number;
   visible: boolean;
   custom: boolean;
+  /** Can be filtered on the server (customer-filter-columns.ts). */
+  filterable: boolean;
 };
 
 async function fullCatalog(): Promise<Array<ResolvedCustomerColumn & { defaultVisible: boolean }>> {
@@ -47,6 +50,7 @@ async function fullCatalog(): Promise<Array<ResolvedCustomerColumn & { defaultVi
     visible: entry.defaultVisible ?? true,
     defaultVisible: entry.defaultVisible ?? true,
     custom: false,
+    filterable: isCustomerFilterColumnKey(entry.key),
   }));
 
   const customEntries = customFields.map((field) => ({
@@ -58,6 +62,7 @@ async function fullCatalog(): Promise<Array<ResolvedCustomerColumn & { defaultVi
     visible: true,
     defaultVisible: true,
     custom: true,
+    filterable: false,
   }));
 
   return [...staticEntries, ...customEntries];
@@ -92,6 +97,7 @@ export async function resolveCustomerColumns(userId: string | null): Promise<Res
       width: catalogEntry.width,
       visible: saveEntry.visible,
       custom: catalogEntry.custom,
+      filterable: catalogEntry.filterable,
     });
   }
 
@@ -105,6 +111,7 @@ export async function resolveCustomerColumns(userId: string | null): Promise<Res
       width: entry.width,
       visible: entry.defaultVisible,
       custom: entry.custom,
+      filterable: entry.filterable,
     });
   }
 

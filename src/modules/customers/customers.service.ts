@@ -30,8 +30,8 @@ import {
   reviewValue,
 } from "./section-review";
 import {
-  CUSTOMER_FILTER_COLUMNS,
   customerFilterColumnInArray,
+  customerFilterColumnValue,
   isCustomerFilterColumnKey,
   type CustomerFilterColumnKey,
 } from "./customer-filter-columns";
@@ -429,7 +429,7 @@ export const customersService = {
       projectIds: await accessibleProjectIds(currentUser),
     });
     const where = conditions.length ? and(...conditions) : undefined;
-    const columnExpr = CUSTOMER_FILTER_COLUMNS[query.column];
+    const columnExpr = customerFilterColumnValue(query.column);
 
     const rows = await db
       .selectDistinct({ value: columnExpr })
