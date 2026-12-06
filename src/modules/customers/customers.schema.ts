@@ -159,6 +159,12 @@ export const saveIsometricDrawingBodySchema = t.Object({
         kind: t.Union(["valve", "regulator", "meter", "appliance"].map((value) => t.Literal(value))),
         label: isometricText,
       }),
+      // A branch (tee): the next steps start from the end of step `from` ("" = the start point).
+      t.Object({
+        id: t.String({ maxLength: 64 }),
+        kind: t.Literal("branch"),
+        from: t.String({ maxLength: 64 }),
+      }),
     ]),
     { maxItems: 200 },
   ),
