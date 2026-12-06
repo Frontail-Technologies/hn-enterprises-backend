@@ -1,3 +1,4 @@
+import { PENDING_SECTION_APPROVAL_SQL } from "./section-review";
 import { sql, type SQL } from "drizzle-orm";
 
 export type SectionStatus = "NOT_STARTED" | "IN_PROGRESS" | "DONE";
@@ -428,9 +429,9 @@ const STAT_CONDITION_SQL: Record<string, string> = {
   "total-pbg-assignment": "billing_completion->>'jmrSubmittedInPbg' = 'true'",
   "connection-remark":
     "status = 'on_hold' OR survey->>'approvalStatus' IN ('Sent Back', 'Rejected') OR EXISTS (SELECT 1 FROM customer_lmc_pipe_records WHERE customer_id = customers.id AND laying_status = 'on_hold')",
-  // Mirrors the dashboard "pending approvals" survey count (dashboard.service.ts) so the
-  // drill-down can scope server-side instead of the client loading every customer.
-  "pending-survey-approval": "survey->>'approvalStatus' IN ('Submitted', 'In Review', 'Sent Back')",
+  // Customers with a section waiting for approval (section-review.ts); mirrors the dashboard
+  // "pending approvals" count so the drill-down can scope server-side.
+  "pending-survey-approval": PENDING_SECTION_APPROVAL_SQL,
   "total-connection-remark": present("billing_completion->>'remark'"),
   "commissioning-done": COMMISSIONING_REQUIRED.map((field) =>
     present(`commissioning_conversion->>'${field}'`),

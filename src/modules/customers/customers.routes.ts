@@ -181,6 +181,29 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
       requireRole: ["super_admin", "admin", "supervisor"],
     },
   )
+  // An admin approves a submitted section (then it is done) or sends it back with a reason.
+  .post(
+    "/:id/sections/:sectionKey/review",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        const customer = await customersService.reviewSection(params.id, params.sectionKey, body.decision, body.comment, currentUser);
+        return ok(customer, body.decision === "approve" ? "Approved" : "Sent back");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to review the section") };
+      }
+    },
+    {
+      params: t.Object({ id: t.String({ format: "uuid" }), sectionKey: t.String() }),
+      body: t.Object({
+        decision: t.Union([t.Literal("approve"), t.Literal("send_back")]),
+        comment: t.Optional(t.String({ maxLength: 1000 })),
+      }),
+      beforeHandle: lockGuard("customer", "edit"),
+      requireRole: ["super_admin", "admin"],
+    },
+  )
   .put(
     "/:id/isometric",
     async ({ params, body, currentUser, set }) => {

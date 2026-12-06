@@ -19,6 +19,7 @@ import { inProjects } from "@modules/projects/project-access.service";
 import { projectPaymentCondition } from "@modules/payments/payments.service";
 import { BILL_STATUS_SQL, netPayable } from "@modules/bills/bills.service";
 import { DPR_MISSING_FOR_PLAN } from "@modules/planning/project-planning.service";
+import { PENDING_SECTION_APPROVAL_SQL } from "@modules/customers/section-review";
 
 /** Project ids the figures cover; null = all projects. */
 type Scope = string[] | null;
@@ -144,12 +145,13 @@ async function getStockAlertsCount(companyWide: boolean) {
   return row?.value ?? 0;
 }
 
+/** Customers with a section a supervisor submitted, waiting for an admin (section-review.ts). */
 async function getPendingSurveysCount(scope: Scope) {
   const db = getDb();
   const [row] = await db.execute<{ value: string }>(sql`
     SELECT COUNT(*) as value
     FROM customers
-    WHERE survey->>'approvalStatus' IN ('Submitted', 'In Review', 'Sent Back')
+    WHERE (${sql.raw(PENDING_SECTION_APPROVAL_SQL)})
     ${scopeSql("project_id", scope)}
   `);
   return Number(row?.value ?? 0);

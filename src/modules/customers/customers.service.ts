@@ -1,9 +1,9 @@
 import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { complaints, customerDocuments, customerLmcPipeRecords, customerNotes, customers, plumbers, users, workProgressUpdates } from "@db/schema";
+import { complaints, customerDocuments, customerLmcPipeRecords, customerNotes, customers, plumbers, users, workProgressUpdates, workStageEnum } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { buildPaginationMeta, cleanObject, parsePagination, toSearchPattern } from "@utils";
-import { auditService, permissionService } from "@services";
+import { auditService, notificationService, permissionService } from "@services";
 import { activityService } from "@modules/activity/activity.service";
 import {
   accessibleProjectIds,
@@ -23,6 +23,12 @@ import {
   type ProgressMilestoneKey,
 } from "./customer-completion";
 import { customersDeletionService, type CustomerDeleteOptions } from "./customers-deletion.service";
+import {
+  checkSupervisorSectionChange,
+  isReviewSection,
+  REVIEW_SECTIONS,
+  reviewValue,
+} from "./section-review";
 import {
   CUSTOMER_FILTER_COLUMNS,
   customerFilterColumnInArray,
@@ -141,6 +147,20 @@ async function recordCustomerActivity(
     description: input.description,
     metadata: input.metadata,
   });
+}
+
+/** Work-progress stage logged when a section is approved or sent back. */
+const REVIEW_STAGE: Partial<Record<string, (typeof workStageEnum.enumValues)[number]>> = {
+  survey: "survey",
+  giMeasurements: "plumbing_gi",
+  lmcPipelineWork: "workable",
+  commissioningConversion: "commissioning",
+  billingCompletion: "conversion",
+};
+
+async function userName(id: string) {
+  const [row] = await getDb().select({ name: users.name }).from(users).where(eq(users.id, id)).limit(1);
+  return row?.name ?? null;
 }
 
 async function getPlumberNameOrThrow(plumberId: string) {
@@ -585,6 +605,106 @@ export const customersService = {
     };
   },
 
+  /**
+   * An admin approves a submitted section (it is then marked done) or sends it back with a
+   * reason (the supervisor can change it and submit again). The supervisor who submitted it
+   * is told either way.
+   */
+  async reviewSection(
+    id: string,
+    sectionKey: string,
+    decision: "approve" | "send_back",
+    comment: string | undefined,
+    currentUser: AuthTokenPayload,
+  ) {
+    if (!isReviewSection(sectionKey)) throw new Error("This section has no approval");
+    if (!permissionService.canManage(currentUser)) throw new Error("Only admins can approve or send back a section");
+    await assertCustomerAccess(currentUser, id);
+    const existing = await getCustomerOrThrow(id);
+    const label = REVIEW_SECTIONS[sectionKey];
+    const reason = comment?.trim() ?? "";
+    if (decision === "send_back" && !reason) throw new Error("Write why it is being sent back");
+    if (decision === "send_back") {
+      const guard = REOPEN_BLOCKED_BY_BILL[sectionKey];
+      const billing = (existing.billingCompletion ?? {}) as Record<string, unknown>;
+      if (guard && billing[guard.billField] === true) {
+        throw new Error(`${guard.label} is already marked - correct the billing status before sending this section back.`);
+      }
+    }
+
+    const old = ((existing[sectionKey as keyof typeof existing] as Record<string, unknown> | null) ?? {}) as Record<string, unknown>;
+    const now = new Date();
+    const approve = decision === "approve";
+    const next: Record<string, unknown> = {
+      ...old,
+      approvalStatus: reviewValue(sectionKey, approve ? "approved" : "sent_back"),
+      approvalComments: reason,
+      reviewedAt: now.toISOString(),
+      reviewedByName: await userName(currentUser.id),
+    };
+    // Approved = done; sent back = open again.
+    if (sectionKey in EXPLICIT_COMPLETION_SECTIONS) {
+      next.completion = approve ? { completedAt: now.toISOString(), completedBy: currentUser.id } : null;
+    }
+
+    const [customer] = await getDb()
+      .update(customers)
+      .set({ [sectionKey]: next, updatedBy: currentUser.id, updatedAt: now })
+      .where(eq(customers.id, id))
+      .returning();
+    if (!customer) throw new Error("Unable to update the section");
+
+    const stage = REVIEW_STAGE[sectionKey];
+    if (stage) {
+      await getDb().insert(workProgressUpdates).values({
+        customerId: id,
+        supervisorId: currentUser.id,
+        stage,
+        status: approve ? "completed" : "sent_back",
+        remarks: reason || `${label} approved`,
+      });
+    }
+
+    const what = approve ? "Approved" : "Sent back";
+    await auditService.log({
+      userId: currentUser.id,
+      module: "Customers",
+      action: approve ? "Approved Section" : "Sent Back Section",
+      recordId: id,
+      projectId: customer.projectId,
+      description: `${what} ${label} of ${customer.customerName}${reason ? `: ${reason}` : ""}`,
+    });
+    await recordCustomerActivity(customer, {
+      actorId: currentUser.id,
+      action: approve ? "customer.section_approved" : "customer.section_sent_back",
+      title: `${label} ${approve ? "approved" : "sent back"}`,
+      description: reason || `${label} approved for ${customer.customerName}`,
+      metadata: { section: sectionKey, decision },
+    });
+
+    const submitterId = typeof old.submittedById === "string" ? old.submittedById : null;
+    if (submitterId && submitterId !== currentUser.id) {
+      await notificationService.queue({
+        userIds: [submitterId],
+        title: `${label} ${approve ? "approved" : "sent back"}`,
+        message: approve
+          ? `${customer.customerName} (${customer.trBpNumber}): ${label} is approved.`
+          : `${customer.customerName} (${customer.trBpNumber}): ${reason}`,
+        category: "work",
+        sourceType: "customer",
+        sourceId: id,
+        route: { pathname: "/customers/[id]", params: { id } },
+      });
+    }
+
+    const refreshed = await getCustomerOrThrow(id);
+    return {
+      ...refreshed,
+      sectionCompletion: evaluateCustomerCompletion(refreshed, refreshed.lmcPipeRecords),
+      completionAudit: await buildCompletionAuditFor(refreshed),
+    };
+  },
+
   async create(input: CreateCustomerBody, userId: string, currentUser?: CustomerViewer) {
     const db = getDb();
     const plumberName = input.plumberId ? await getPlumberNameOrThrow(input.plumberId) : null;
@@ -697,6 +817,7 @@ export const customersService = {
 
     const db = getDb();
     const plumberName = input.plumberId ? await getPlumberNameOrThrow(input.plumberId) : undefined;
+    const submitterName = permissionService.canManage(currentUser) ? null : await userName(currentUser.id);
 
     const patch = cleanObject({
       trBpNumber: input.trBpNumber,
@@ -731,6 +852,15 @@ export const customersService = {
         const oldStatus = oldSection?.approvalStatus;
         const newStatus = section.approvalStatus;
 
+        // Supervisors: a section waits for an admin once submitted (see section-review.ts).
+        let reviewStamps: Record<string, unknown> = {};
+        if (isReviewSection(key) && !permissionService.canManage(currentUser)) {
+          reviewStamps = checkSupervisorSectionChange(key, oldSection, section, {
+            id: currentUser.id,
+            name: submitterName ?? null,
+          });
+        }
+
         if (oldStatus === "approved" && !permissionService.canManage(currentUser)) {
           throw new Error(`Cannot modify ${key} because it is already approved. Contact an admin.`);
         }
@@ -741,7 +871,7 @@ export const customersService = {
           throw new Error(`Only admins can approve or reject ${key}`);
         }
 
-        jsonPatch[key] = { ...oldSection, ...section };
+        jsonPatch[key] = { ...oldSection, ...section, ...reviewStamps };
 
         if (Object.prototype.hasOwnProperty.call(section, "completion")) {
           const incoming = (section as { completion?: unknown }).completion;
@@ -959,6 +1089,7 @@ export const customersService = {
 
     const db = getDb();
     const plumberName = input.plumberId ? await getPlumberNameOrThrow(input.plumberId) : undefined;
+    const submitterName = permissionService.canManage(currentUser) ? null : await userName(currentUser.id);
 
     const patch = cleanObject({
       trBpNumber: input.trBpNumber,
@@ -993,6 +1124,15 @@ export const customersService = {
         const oldStatus = oldSection?.approvalStatus;
         const newStatus = section.approvalStatus;
 
+        // Supervisors: a section waits for an admin once submitted (see section-review.ts).
+        let reviewStamps: Record<string, unknown> = {};
+        if (isReviewSection(key) && !permissionService.canManage(currentUser)) {
+          reviewStamps = checkSupervisorSectionChange(key, oldSection, section, {
+            id: currentUser.id,
+            name: submitterName ?? null,
+          });
+        }
+
         if (oldStatus === "approved" && !permissionService.canManage(currentUser)) {
           throw new Error(`Cannot modify ${key} because it is already approved. Contact an admin.`);
         }
@@ -1003,7 +1143,7 @@ export const customersService = {
           throw new Error(`Only admins can approve or reject ${key}`);
         }
 
-        jsonPatch[key] = { ...oldSection, ...section };
+        jsonPatch[key] = { ...oldSection, ...section, ...reviewStamps };
 
         if (Object.prototype.hasOwnProperty.call(section, "completion")) {
           const incoming = (section as { completion?: unknown }).completion;
