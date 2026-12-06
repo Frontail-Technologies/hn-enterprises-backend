@@ -82,6 +82,14 @@ const COMMISSIONING_MEANINGFUL = [
   "regulatorPressure",
   "regulatorNo",
   "nonConversionRemark",
+  "rfcVisitDate",
+  "checkLeakTest",
+  "checkMeterFixed",
+  "checkApplianceHose",
+  "checkFlame",
+  "checkBriefed",
+  "checkEmergencyNo",
+  "checkWarningPlate",
 ];
 
 const GI_MEANINGFUL = [
@@ -93,6 +101,18 @@ const GI_MEANINGFUL = [
   "giPipeOneInch",
   "giPipeOneAndHalfInch",
   "giPipeTwoInch",
+  "giTestingDate",
+  "giTestTime1",
+  "giTestPressure1",
+  "giTestTime2",
+  "giTestPressure2",
+  "giTestTime3",
+  "giTestPressure3",
+  "giTestTime4",
+  "giTestPressure4",
+  "commonRiserLength",
+  "commonRiserHouses",
+  "commonRiserPerHouse",
 ];
 const VALVES_MEANINGFUL = [
   "isolationValveHalfInch",
