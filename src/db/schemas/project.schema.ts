@@ -39,6 +39,18 @@ export const projectDocumentStatusEnum = pgEnum("project_document_status", [
   "expired",
 ]);
 
+/**
+ * What the project's reports print besides customer data: the parties' logos, the work
+ * order (RO), standard values (test pressures, gauge, meter make...) and which template
+ * each report uses. Free-form text values keyed by name (see the frontend report field list).
+ */
+export type ProjectReportSettings = {
+  values?: Record<string, string>;
+  logos?: { consultant?: string; client?: string; contractor?: string };
+  /** Report kind -> template id (default: the built-in set). */
+  templates?: Record<string, string>;
+};
+
 export const projects = pgTable(
   "projects",
   {
@@ -61,6 +73,8 @@ export const projects = pgTable(
     contractValue: numeric("contract_value", { precision: 14, scale: 2 }),
     projectManager: text("project_manager"),
     importedSource: jsonb("imported_source").$type<Record<string, unknown>>(),
+    /** Report paperwork for this project: logos, RO, standard test values, chosen templates (modules/reports). */
+    reportSettings: jsonb("report_settings").$type<ProjectReportSettings>(),
     /** Admin lock: nobody edits the project unless they open it with the lock's PIN (record_locks). */
     lockedAt: timestamp("locked_at", { withTimezone: true }),
     lockedByName: text("locked_by_name"),
