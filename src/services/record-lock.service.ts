@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, desc, eq, gt, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getDb } from "@db";
 import { bills, customers, payments, projects, recordLockPins, recordLocks, recordUnlockGrants, users, type LockableType } from "@db/schema";
 import { hashPassword, verifyPassword } from "@utils";
@@ -110,6 +110,44 @@ export const recordLockService = {
       if (locked) await tx.insert(recordLocks).values({ recordType: type, recordId: id, editMinutes, createdBy: userId });
       return { locked, lockedAt: values.lockedAt, lockedByName: values.lockedByName, editMinutes: locked ? editMinutes : null };
     });
+  },
+
+  /**
+   * Lock or unlock many records at once (the list's checkboxes). Records already in that
+   * state are left alone. Returns the ids changed, with each one's project (for the
+   * activity feed). PINs stay per record. Access is checked by the route.
+   */
+  async setLockedMany(type: LockableType, ids: string[], locked: boolean, userId: string, options: LockOptions = {}) {
+    const editMinutes = options.editMinutes ?? 15;
+    if (locked && !(EDIT_MINUTE_CHOICES as readonly number[]).includes(editMinutes)) {
+      throw new Error(`The time must be one of ${EDIT_MINUTE_CHOICES.join(", ")} minutes`);
+    }
+    const table = TABLES[type];
+    const values = await lockValues(locked, userId);
+    const changed: string[] = [];
+    const db = getDb();
+    for (let start = 0; start < ids.length; start += 1000) {
+      const chunk = ids.slice(start, start + 1000);
+      await db.transaction(async (tx) => {
+        const rows = await tx
+          .update(table)
+          .set(values)
+          .where(and(inArray(table.id, chunk), locked ? isNull(table.lockedAt) : isNotNull(table.lockedAt)))
+          .returning({ id: table.id });
+        const done = rows.map((row) => row.id);
+        if (!done.length) return;
+        const ofThese = <T extends typeof recordUnlockGrants | typeof recordLockPins | typeof recordLocks>(t: T) =>
+          and(eq(t.recordType, type), inArray(t.recordId, done));
+        await tx.delete(recordUnlockGrants).where(ofThese(recordUnlockGrants));
+        await tx.delete(recordLockPins).where(ofThese(recordLockPins));
+        await tx.delete(recordLocks).where(ofThese(recordLocks));
+        if (locked) {
+          await tx.insert(recordLocks).values(done.map((recordId) => ({ recordType: type, recordId, editMinutes, createdBy: userId })));
+        }
+        changed.push(...done);
+      });
+    }
+    return { changed, editMinutes: locked ? editMinutes : null };
   },
 
   /**

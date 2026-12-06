@@ -1,13 +1,13 @@
 import { Elysia, t } from "elysia";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@db";
-import { bills, customers, LOCKABLE_TYPES, payments, projectMembers, users, type LockableType } from "@db/schema";
+import { bills, customers, LOCKABLE_TYPES, payments, projectMembers, projects, users, type LockableType } from "@db/schema";
 import { auth } from "@plugins";
 import { auditService, EDIT_MINUTE_CHOICES, PIN_VALID_MINUTES, recordLockService } from "@services";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
 import { activityService } from "@modules/activity/activity.service";
-import { assertCustomerAccess, assertProjectAccess } from "@modules/projects/project-access.service";
+import { accessibleProjectIds, assertCustomerAccess, assertProjectAccess } from "@modules/projects/project-access.service";
 
 const AUDIT_MODULE: Record<LockableType, string> = { customer: "Customers", project: "Projects", bill: "Billing", expense: "Payments" };
 const LABEL: Record<LockableType, string> = { customer: "Customer", project: "Project", bill: "Bill", expense: "Expense" };
@@ -60,6 +60,29 @@ async function recordLockActivity(
 
 const params = t.Object({ type: t.String(), id: t.String({ format: "uuid" }) });
 
+const MAX_BULK = 20000;
+
+/** Each selected record's project, after checking this user may reach all of them. */
+async function bulkProjects(user: AuthTokenPayload, type: LockableType, ids: string[]) {
+  const projectOf = new Map<string, string | null>();
+  for (let start = 0; start < ids.length; start += 1000) {
+    const chunk = ids.slice(start, start + 1000);
+    const rows =
+      type === "project"
+        ? await getDb().select({ id: projects.id, projectId: projects.id }).from(projects).where(inArray(projects.id, chunk))
+        : await (() => {
+            const table = type === "customer" ? customers : type === "bill" ? bills : payments;
+            return getDb().select({ id: table.id, projectId: table.projectId }).from(table).where(inArray(table.id, chunk));
+          })();
+    for (const row of rows) projectOf.set(row.id, row.projectId);
+  }
+  const allowed = await accessibleProjectIds(user);
+  if (allowed !== null && [...projectOf.values()].some((projectId) => !projectId || !allowed.includes(projectId))) {
+    throw new Error(`You do not have permission to change one or more of the selected ${LABEL[type].toLowerCase()}s`);
+  }
+  return projectOf;
+}
+
 /**
  * Locks with a PIN on customers, projects, bills and expenses:
  * GET   /locks/:type/:id       - state, and until when it is open for me
@@ -84,6 +107,61 @@ export const locksRoutes = new Elysia({ prefix: "/locks" })
       }
     },
     { params, requireAuth: true },
+  )
+  // Lock or unlock many at once (list checkboxes). PINs stay per record.
+  .post(
+    "/bulk/:type",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        const type = lockType(params.type);
+        const ids = [...new Set(body.ids)];
+        if (ids.length > MAX_BULK) throw new Error(`Too many selected (max ${MAX_BULK})`);
+        const projectOf = await bulkProjects(currentUser, type, ids);
+        const found = ids.filter((id) => projectOf.has(id));
+        const result = await recordLockService.setLockedMany(type, found, body.locked, currentUser.id, { editMinutes: body.editMinutes });
+        const word = body.locked ? "Locked" : "Unlocked";
+        if (result.changed.length) {
+          await auditService.log({
+            userId: currentUser.id,
+            module: AUDIT_MODULE[type],
+            action: `${word} ${LABEL[type]}s`,
+            description: `${word} ${result.changed.length} ${type}${result.changed.length === 1 ? "" : "s"} at once${body.locked ? ` (a PIN opens each for ${result.editMinutes} minutes)` : ""}`,
+          });
+          // One feed entry per record, so each customer's page shows it.
+          for (let start = 0; start < result.changed.length; start += 25) {
+            await Promise.all(
+              result.changed.slice(start, start + 25).map((id) =>
+                recordLockActivity(type, id, projectOf.get(id) ?? null, currentUser.id, {
+                  action: body.locked ? "locked" : "unlocked",
+                  title: `${LABEL[type]} ${body.locked ? "locked" : "unlocked"}`,
+                  description: body.locked
+                    ? `Locked with others at once - a one-time PIN opens it for ${result.editMinutes} minutes`
+                    : "Unlocked with others at once",
+                }),
+              ),
+            );
+          }
+        }
+        const skipped = found.length - result.changed.length;
+        return ok(
+          { changed: result.changed.length, skipped, notFound: ids.length - found.length },
+          `${result.changed.length} ${word.toLowerCase()}${skipped ? `, ${skipped} already ${word.toLowerCase()}` : ""}`,
+        );
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to change the locks") };
+      }
+    },
+    {
+      params: t.Object({ type: t.String() }),
+      body: t.Object({
+        ids: t.Array(t.String({ format: "uuid" }), { minItems: 1, maxItems: MAX_BULK }),
+        locked: t.Boolean(),
+        editMinutes: t.Optional(t.Union(EDIT_MINUTE_CHOICES.map((value) => t.Literal(value)))),
+      }),
+      requireRole: ["super_admin", "admin"],
+    },
   )
   .post(
     "/:type/:id",

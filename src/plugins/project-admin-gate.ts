@@ -152,6 +152,7 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "PUT /customers/:id/isometric": customerParam,
   // Locks (modules/locks): the route itself checks the record's project.
   "GET /locks/:type/:id": open,
+  "POST /locks/bulk/:type": open,
   "POST /locks/:type/:id": open,
   "POST /locks/:type/:id/open": open,
   "POST /locks/:type/:id/pin": open,
