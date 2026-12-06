@@ -27,6 +27,7 @@ import { pipeStages } from "./lmc-pipe-stages";
 import {
   checkSupervisorSectionChange,
   isReviewSection,
+  keepReviewFields,
   REVIEW_SECTIONS,
   reviewValue,
 } from "./section-review";
@@ -860,6 +861,9 @@ export const customersService = {
             id: currentUser.id,
             name: submitterName ?? null,
           });
+        } else if (isReviewSection(key)) {
+          // Admins approve or send back only through /sections/:key/review; an edit keeps the approval as it is.
+          reviewStamps = keepReviewFields(oldSection);
         }
 
         if (oldStatus === "approved" && !permissionService.canManage(currentUser)) {
@@ -1130,6 +1134,9 @@ export const customersService = {
             id: currentUser.id,
             name: submitterName ?? null,
           });
+        } else if (isReviewSection(key)) {
+          // Admins approve or send back only through /sections/:key/review; an edit keeps the approval as it is.
+          reviewStamps = keepReviewFields(oldSection);
         }
 
         if (oldStatus === "approved" && !permissionService.canManage(currentUser)) {

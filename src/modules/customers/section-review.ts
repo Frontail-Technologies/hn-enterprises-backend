@@ -83,6 +83,14 @@ export function checkSupervisorSectionChange(
   };
 }
 
+const REVIEW_FIELDS = ["approvalStatus", "approvalComments", "submittedAt", "submittedById", "submittedByName", "reviewedAt", "reviewedByName"];
+
+/** The approval fields as they are now (an admin's edit of the section doesn't change them). */
+export function keepReviewFields(oldSection: unknown) {
+  const old = (oldSection ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(REVIEW_FIELDS.map((field) => [field, old[field] ?? null]));
+}
+
 /** SQL (on the customers table): some section is waiting for an admin's approval. */
 export const PENDING_SECTION_APPROVAL_SQL = `(${[
   "survey->>'approvalStatus' IN ('Submitted', 'In Review')",
