@@ -15,6 +15,21 @@ export const lineBodySchema = t.Object({
   poDate: short(20),
   status: t.Optional(t.Union(["in_progress", "completed", "on_hold"].map((value) => t.Literal(value)))),
   notes: short(2000),
+  graph: t.Optional(
+    t.Object({
+      title: short(300),
+      drawingNo: short(80),
+      rev: short(20),
+      sheetNo: short(20),
+      scale: short(40),
+      linePressure: short(40),
+      warningMat250: short(40),
+      warningMat1000: short(40),
+      hdpe125: short(40),
+      hdpe50: short(40),
+      notes: t.Optional(t.Array(t.String({ maxLength: 300 }), { maxItems: 12 })),
+    }),
+  ),
 });
 
 export const rodSchema = t.Object({
@@ -54,10 +69,23 @@ export const landmarkSchema = t.Object({
   atMetres: t.Number({ minimum: 0, maximum: 100000 }),
 });
 
+const STATION_MARKS = ["coupler", "reducer", "tee", "saddle", "elbow", "endcap", "valve", "transition", "ep", "transformer", "hardRock", "roadCrossing", "drain", "stoneMarker", "plateMarker", "poleMarker"];
+export const stationSchema = t.Object({
+  id: t.String({ maxLength: 40 }),
+  atMetres: t.Number({ minimum: 0, maximum: 100000 }),
+  centreOffset: short(20),
+  depth: short(20),
+  propertyOffset: short(20),
+  label: short(120),
+  mark: t.Optional(t.Union(STATION_MARKS.map((value) => t.Literal(value)))),
+  markSize: short(20),
+});
+
 export const planSchema = t.Object({
   roadName: short(120),
   roadKind: t.Optional(t.Union(["rcc", "paver", "bitumen", "earth", "highway"].map((value) => t.Literal(value)))),
   landmarks: t.Array(landmarkSchema, { maxItems: 200 }),
+  stations: t.Optional(t.Array(stationSchema, { maxItems: 500 })),
   bends: t.Optional(
     t.Array(t.Object({ id: t.String({ maxLength: 40 }), atMetres: t.Number({ minimum: 0, maximum: 100000 }), offsetMetres: t.Number({ minimum: -1000, maximum: 1000 }) }), { maxItems: 50 }),
   ),

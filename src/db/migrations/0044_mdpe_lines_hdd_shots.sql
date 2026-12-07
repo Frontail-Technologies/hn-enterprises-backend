@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS "mdpe_lines" (
   "po_date" text,
   "status" text DEFAULT 'in_progress' NOT NULL,
   "notes" text,
+  "graph" jsonb DEFAULT '{}'::jsonb NOT NULL,
   "created_by" uuid REFERENCES "users"("id") ON DELETE set null,
   "created_by_name" text,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -46,3 +47,6 @@ CREATE TABLE IF NOT EXISTS "hdd_shots" (
 );
 CREATE INDEX IF NOT EXISTS "hdd_shots_line_idx" ON "hdd_shots" ("line_id", "created_at");
 CREATE INDEX IF NOT EXISTS "hdd_shots_project_idx" ON "hdd_shots" ("project_id");
+
+-- (Added before 0044 went live: the line's AS GRAPH details; harmless where the table already has it.)
+ALTER TABLE "mdpe_lines" ADD COLUMN IF NOT EXISTS "graph" jsonb DEFAULT '{}'::jsonb NOT NULL;

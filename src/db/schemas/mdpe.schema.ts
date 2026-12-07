@@ -36,12 +36,65 @@ export type HddLandmarkKind = "house" | "shop" | "wall" | "pole" | "drain" | "tr
 /** Something beside the road on the plan view, placed by its distance from the entry pit. */
 export type HddLandmark = { id: string; label: string; kind: HddLandmarkKind; side: "above" | "below"; atMetres: number };
 
+/** Something marked at a station on the AS GRAPH (fittings, poles, rock...). */
+export type HddStationMark =
+  | "coupler"
+  | "reducer"
+  | "tee"
+  | "saddle"
+  | "elbow"
+  | "endcap"
+  | "valve"
+  | "transition"
+  | "ep"
+  | "transformer"
+  | "hardRock"
+  | "roadCrossing"
+  | "drain"
+  | "stoneMarker"
+  | "plateMarker"
+  | "poleMarker";
+
+/**
+ * An as-built measurement along the shot (every ~10 m on site): how far the pipe is from the road's
+ * centre line, its depth, how far it is from the property line, what is there, and any mark.
+ * Distances are printed as written.
+ */
+export type HddStation = {
+  id: string;
+  atMetres: number;
+  centreOffset?: string;
+  depth?: string;
+  propertyOffset?: string;
+  label?: string;
+  mark?: HddStationMark;
+  /** For a fitting: its size ("125", "125x32"). */
+  markSize?: string;
+};
+
 export type HddShotPlan = {
   roadName?: string;
   roadKind?: "rcc" | "paver" | "bitumen" | "earth" | "highway";
   landmarks: HddLandmark[];
   /** Road bends: at `atMetres` the road is `offsetMetres` to the side (+ = up on the sheet). */
   bends?: { id: string; atMetres: number; offsetMetres: number }[];
+  /** As-built stations for the AS GRAPH. */
+  stations?: HddStation[];
+};
+
+/** What the line's AS GRAPH sheet prints besides its shots. */
+export type MdpeLineGraph = {
+  title?: string;
+  drawingNo?: string;
+  rev?: string;
+  sheetNo?: string;
+  scale?: string;
+  linePressure?: string;
+  warningMat250?: string;
+  warningMat1000?: string;
+  hdpe125?: string;
+  hdpe50?: string;
+  notes?: string[];
 };
 
 export type HddShotSheet = {
@@ -74,6 +127,8 @@ export const mdpeLines = pgTable(
     poDate: text("po_date"),
     status: text("status").notNull().default("in_progress"),
     notes: text("notes"),
+    /** AS GRAPH sheet details (title block, line pressure, warning mat / HDPE lengths). */
+    graph: jsonb("graph").$type<MdpeLineGraph>().notNull().default({}),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdByName: text("created_by_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@db";
-import { hddShots, mdpeLines, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type MdpePipeSize } from "@db/schema";
+import { hddShots, mdpeLines, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
@@ -16,6 +16,7 @@ export type LineInput = {
   poDate?: string;
   status?: string;
   notes?: string;
+  graph?: MdpeLineGraph;
 };
 
 export type ShotInput = {
@@ -73,6 +74,7 @@ function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
     roadKind: plan.roadKind,
     landmarks: plan.landmarks.map((landmark) => ({ ...landmark, label: landmark.label.trim() })).filter((landmark) => landmark.label),
     bends: plan.bends?.length ? [...plan.bends].sort((a, b) => a.atMetres - b.atMetres) : undefined,
+    stations: plan.stations?.length ? [...plan.stations].sort((a, b) => a.atMetres - b.atMetres) : undefined,
   };
 }
 
@@ -88,6 +90,7 @@ function lineValues(input: Partial<LineInput>) {
     ...(input.poDate !== undefined ? { poDate: trimmed(input.poDate) } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
     ...(input.notes !== undefined ? { notes: trimmed(input.notes) } : {}),
+    ...(input.graph !== undefined ? { graph: { ...input.graph, notes: input.graph.notes?.map((note) => note.trim()).filter(Boolean) } } : {}),
   };
 }
 
