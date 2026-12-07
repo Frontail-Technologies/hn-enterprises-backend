@@ -526,17 +526,18 @@ export const customersService = {
 
   /**
    * Material counted from the isometric drawing, put into the customer's GI / valves / fittings
-   * sections: only into fields that are still blank (what was typed is never changed). Returns
-   * what was filled.
+   * sections: into blank fields, and into typed ones only where the user ticked them
+   * (`replace`: "section.field"). Returns what was filled, with the old value where one was replaced.
    */
   async fillMaterialFromDrawing(
     id: string,
-    input: Partial<Record<"giMeasurements" | "valvesRegulators" | "fittingsAccessories", Record<string, string>>>,
+    input: Partial<Record<"giMeasurements" | "valvesRegulators" | "fittingsAccessories", Record<string, string>>> & { replace?: string[] },
     currentUser: AuthTokenPayload,
   ) {
+    const replace = new Set(input.replace ?? []);
     await assertCustomerAccess(currentUser, id);
     const existing = await getCustomerOrThrow(id);
-    const filled: { section: string; field: string; value: string }[] = [];
+    const filled: { section: string; field: string; value: string; was?: string }[] = [];
     const blank = (value: unknown) => String(value ?? "").trim() === "";
     const merge = (section: "giMeasurements" | "valvesRegulators" | "fittingsAccessories") => {
       const current = { ...((existing[section] as Record<string, unknown> | null) ?? {}) };
@@ -545,9 +546,14 @@ export const customersService = {
         if (!value || !Number.isFinite(Number(value))) continue;
         // 1/2" elbows typed as M/F elbows count as typed.
         const twins = field === "elbowHalfInch" ? ["mfElbowHalfInch"] : [];
-        if (![field, ...twins].every((name) => blank(current[name]))) continue;
+        const typed = ![field, ...twins].every((name) => blank(current[name]));
+        if (typed && !replace.has(`${section}.${field}`)) continue;
+        const was = typed ? [field, ...twins].map((name) => String(current[name] ?? "").trim()).filter(Boolean).join(" + ") : undefined;
+        if (typed && String(current[field] ?? "").trim() === value && twins.every((name) => blank(current[name]))) continue;
         current[field] = value;
-        filled.push({ section, field, value });
+        // Replacing 1/2" elbows: the drawing's count is the total, so the M/F part is cleared.
+        if (typed) for (const twin of twins) current[twin] = "";
+        filled.push({ section, field, value, ...(was ? { was } : {}) });
       }
       return current;
     };
@@ -572,7 +578,7 @@ export const customersService = {
       module: "Customers",
       action: "Filled Material From Drawing",
       recordId: id,
-      description: `Filled ${filled.length} blank material field${filled.length === 1 ? "" : "s"} of ${existing.customerName ?? "a customer"} from the isometric drawing`,
+      description: `Filled ${filled.length} material field${filled.length === 1 ? "" : "s"} of ${existing.customerName ?? "a customer"} from the isometric drawing${filled.some((item) => item.was) ? ` (${filled.filter((item) => item.was).map((item) => `${item.field} ${item.was} -> ${item.value}`).join(", ")})` : ""}`,
       projectId: existing.projectId,
     });
     await recordCustomerActivity(existing, {

@@ -239,6 +239,8 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         giMeasurements: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
         valvesRegulators: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
         fittingsAccessories: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
+        // Typed fields the user chose to replace with the drawing's number ("section.field").
+        replace: t.Optional(t.Array(t.String({ maxLength: 100 }), { maxItems: 100 })),
       }),
       beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin"],
