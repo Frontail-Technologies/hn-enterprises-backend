@@ -27,6 +27,9 @@ export const rodSchema = t.Object({
 const paramText = t.Optional(t.String({ maxLength: 60 }));
 export const paramsSchema = t.Object({
   drillingLength: paramText,
+  maxDepth: paramText,
+  entryLeg: paramText,
+  exitLeg: paramText,
   entryAngle: paramText,
   exitAngle: paramText,
   entryPitDepth: paramText,
