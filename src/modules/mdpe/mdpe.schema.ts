@@ -43,7 +43,7 @@ export const paramsSchema = t.Object({
 export const landmarkSchema = t.Object({
   id: t.String({ maxLength: 40 }),
   label: t.String({ maxLength: 120 }),
-  kind: t.Union(["house", "shop", "wall", "pole", "drain", "tree", "culvert", "gate", "plot", "other"].map((value) => t.Literal(value))),
+  kind: t.Union(["house", "shop", "wall", "pole", "drain", "tree", "culvert", "gate", "plot", "worship", "petrol", "hospital", "other"].map((value) => t.Literal(value))),
   side: t.Union([t.Literal("above"), t.Literal("below")]),
   atMetres: t.Number({ minimum: 0, maximum: 100000 }),
 });
@@ -61,6 +61,8 @@ export const sheetSchema = t.Object({
   sheetNo: short(20),
   scale: short(40),
   notes: t.Optional(t.Array(t.String({ maxLength: 300 }), { maxItems: 12 })),
+  stage: t.Optional(t.Union([t.Literal("proposed"), t.Literal("as_built")])),
+  crossing: t.Optional(t.Union([t.Literal("parallel"), t.Literal("across")])),
 });
 
 export const shotBodySchema = t.Object({

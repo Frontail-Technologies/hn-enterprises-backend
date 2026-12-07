@@ -25,7 +25,7 @@ export type HddShotParams = {
   carrierPipe?: string;
 };
 
-export type HddLandmarkKind = "house" | "shop" | "wall" | "pole" | "drain" | "tree" | "culvert" | "gate" | "plot" | "other";
+export type HddLandmarkKind = "house" | "shop" | "wall" | "pole" | "drain" | "tree" | "culvert" | "gate" | "plot" | "worship" | "petrol" | "hospital" | "other";
 
 /** Something beside the road on the plan view, placed by its distance from the entry pit. */
 export type HddLandmark = { id: string; label: string; kind: HddLandmarkKind; side: "above" | "below"; atMetres: number };
@@ -43,6 +43,8 @@ export type HddShotSheet = {
   sheetNo?: string;
   scale?: string;
   notes?: string[];
+  stage?: "proposed" | "as_built";
+  crossing?: "parallel" | "across";
 };
 
 /** A road / section of the MDPE network: HDD shots and (later) the as-built drawing hang off it. */
