@@ -37,6 +37,8 @@ export type HddShotPlan = {
   roadName?: string;
   roadKind?: "rcc" | "paver" | "bitumen" | "earth" | "highway";
   landmarks: HddLandmark[];
+  /** Road bends: at `atMetres` the road is `offsetMetres` to the side (+ = up on the sheet). */
+  bends?: { id: string; atMetres: number; offsetMetres: number }[];
 };
 
 export type HddShotSheet = {
@@ -48,6 +50,7 @@ export type HddShotSheet = {
   notes?: string[];
   stage?: "proposed" | "as_built";
   crossing?: "parallel" | "across";
+  profileScale?: "1" | "2" | "5" | "10" | "fit";
 };
 
 /** A road / section of the MDPE network: HDD shots and (later) the as-built drawing hang off it. */

@@ -72,6 +72,7 @@ function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
     roadName: plan.roadName?.trim() || undefined,
     roadKind: plan.roadKind,
     landmarks: plan.landmarks.map((landmark) => ({ ...landmark, label: landmark.label.trim() })).filter((landmark) => landmark.label),
+    bends: plan.bends?.length ? [...plan.bends].sort((a, b) => a.atMetres - b.atMetres) : undefined,
   };
 }
 

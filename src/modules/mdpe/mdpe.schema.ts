@@ -55,6 +55,9 @@ export const planSchema = t.Object({
   roadName: short(120),
   roadKind: t.Optional(t.Union(["rcc", "paver", "bitumen", "earth", "highway"].map((value) => t.Literal(value)))),
   landmarks: t.Array(landmarkSchema, { maxItems: 200 }),
+  bends: t.Optional(
+    t.Array(t.Object({ id: t.String({ maxLength: 40 }), atMetres: t.Number({ minimum: 0, maximum: 100000 }), offsetMetres: t.Number({ minimum: -1000, maximum: 1000 }) }), { maxItems: 50 }),
+  ),
 });
 
 export const sheetSchema = t.Object({
@@ -66,6 +69,7 @@ export const sheetSchema = t.Object({
   notes: t.Optional(t.Array(t.String({ maxLength: 300 }), { maxItems: 12 })),
   stage: t.Optional(t.Union([t.Literal("proposed"), t.Literal("as_built")])),
   crossing: t.Optional(t.Union([t.Literal("parallel"), t.Literal("across")])),
+  profileScale: t.Optional(t.Union(["1", "2", "5", "10", "fit"].map((value) => t.Literal(value)))),
 });
 
 export const shotBodySchema = t.Object({
