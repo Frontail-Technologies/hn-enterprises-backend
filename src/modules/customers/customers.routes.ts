@@ -222,6 +222,28 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
       requireRole: ["super_admin", "admin"],
     },
   )
+  .patch(
+    "/:id/material-from-drawing",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await customersService.fillMaterialFromDrawing(params.id, body, currentUser), "Material filled from the drawing");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to fill the material") };
+      }
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({
+        giMeasurements: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
+        valvesRegulators: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
+        fittingsAccessories: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
+      }),
+      beforeHandle: lockGuard("customer", "edit"),
+      requireRole: ["super_admin", "admin"],
+    },
+  )
   // Bulk operations (§15) - static paths, registered ahead of any future
   // dynamic collision risk even though Elysia already prioritizes static
   // routes over `/:id`-style params.

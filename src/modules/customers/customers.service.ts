@@ -524,6 +524,66 @@ export const customersService = {
     return customer?.isometricDrawing ?? value;
   },
 
+  /**
+   * Material counted from the isometric drawing, put into the customer's GI / valves / fittings
+   * sections: only into fields that are still blank (what was typed is never changed). Returns
+   * what was filled.
+   */
+  async fillMaterialFromDrawing(
+    id: string,
+    input: Partial<Record<"giMeasurements" | "valvesRegulators" | "fittingsAccessories", Record<string, string>>>,
+    currentUser: AuthTokenPayload,
+  ) {
+    await assertCustomerAccess(currentUser, id);
+    const existing = await getCustomerOrThrow(id);
+    const filled: { section: string; field: string; value: string }[] = [];
+    const blank = (value: unknown) => String(value ?? "").trim() === "";
+    const merge = (section: "giMeasurements" | "valvesRegulators" | "fittingsAccessories") => {
+      const current = { ...((existing[section] as Record<string, unknown> | null) ?? {}) };
+      for (const [field, raw] of Object.entries(input[section] ?? {})) {
+        const value = String(raw ?? "").trim();
+        if (!value || !Number.isFinite(Number(value))) continue;
+        // 1/2" elbows typed as M/F elbows count as typed.
+        const twins = field === "elbowHalfInch" ? ["mfElbowHalfInch"] : [];
+        if (![field, ...twins].every((name) => blank(current[name]))) continue;
+        current[field] = value;
+        filled.push({ section, field, value });
+      }
+      return current;
+    };
+    const sections = {
+      giMeasurements: merge("giMeasurements"),
+      valvesRegulators: merge("valvesRegulators"),
+      fittingsAccessories: merge("fittingsAccessories"),
+    };
+    if (!filled.length) return { filled };
+    await getDb()
+      .update(customers)
+      .set({
+        giMeasurements: sections.giMeasurements as typeof existing.giMeasurements,
+        valvesRegulators: sections.valvesRegulators as typeof existing.valvesRegulators,
+        fittingsAccessories: sections.fittingsAccessories as typeof existing.fittingsAccessories,
+        updatedBy: currentUser.id,
+        updatedAt: new Date(),
+      })
+      .where(eq(customers.id, id));
+    await auditService.log({
+      userId: currentUser.id,
+      module: "Customers",
+      action: "Filled Material From Drawing",
+      recordId: id,
+      description: `Filled ${filled.length} blank material field${filled.length === 1 ? "" : "s"} of ${existing.customerName ?? "a customer"} from the isometric drawing`,
+      projectId: existing.projectId,
+    });
+    await recordCustomerActivity(existing, {
+      actorId: currentUser.id,
+      action: "customer.material_from_drawing",
+      title: "Material filled from the isometric drawing",
+      description: filled.map((item) => `${item.field} ${item.value}`).join(", "),
+    });
+    return { filled };
+  },
+
   async setSectionCompletion(
     id: string,
     sectionKey: string,
