@@ -15,6 +15,9 @@ export type HddShotParams = {
   maxDepth?: string;
   entryLeg?: string;
   exitLeg?: string;
+  entryCurveLength?: string;
+  middleLength?: string;
+  exitCurveLength?: string;
   entryAngle?: string;
   exitAngle?: string;
   entryPitDepth?: string;
