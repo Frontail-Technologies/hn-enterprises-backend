@@ -26,3 +26,4 @@ export * from "./schemas/app-setting.schema";
 export * from "./schemas/ai-scan-log.schema";
 export * from "./schemas/record-lock.schema";
 export * from "./schemas/report-batch.schema";
+export * from "./schemas/mdpe.schema";
