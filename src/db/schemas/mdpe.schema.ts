@@ -10,6 +10,8 @@ export type HddRod = { no: number; distance: number; angle: string; depth: numbe
 
 /** Bore parameters typed for the sheet (strings: printed as typed, blank = not given). */
 export type HddShotParams = {
+  /** HDD length as written on the drill sheet (blank: where the last rod ends). */
+  drillingLength?: string;
   entryAngle?: string;
   exitAngle?: string;
   entryPitDepth?: string;
