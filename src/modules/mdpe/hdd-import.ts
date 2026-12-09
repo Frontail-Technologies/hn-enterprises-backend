@@ -449,6 +449,8 @@ export async function parseHddWorkbook(buffer: Buffer): Promise<ParsedHddShot[]>
       shots.push(shot);
     }
   }
+  // Landmarks of joined pages were numbered per sheet: one id each.
+  for (const shot of shots) shot.landmarks.forEach((landmark, index) => (landmark.id = `imp${index + 1}`));
   // Several sheets of one report: the highest "(n)" copy is the one to take.
   const byReport = new Map<string, ParsedHddShot[]>();
   for (const shot of shots) if (shot.reportNo) byReport.set(shot.reportNo, [...(byReport.get(shot.reportNo) ?? []), shot]);

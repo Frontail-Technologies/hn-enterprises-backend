@@ -220,6 +220,7 @@ describe("parseHddWorkbook", () => {
     const hira = shots.find((shot) => shot.sheetNames.includes("HDD-HIRA28(2)"))!;
     expect(hira.sheetNames).toEqual(["HDD-HIRA28", "HDD-HIRA28(2)"]);
     expect(hira.rods).toHaveLength(94);
+    expect(new Set(hira.landmarks.map((item) => item.id)).size).toBe(hira.landmarks.length);
     expect(shots.filter((shot) => shot.warnings.some((warning) => warning.startsWith("Rods identical"))).length).toBeGreaterThan(50);
   }, 120000);
 });
