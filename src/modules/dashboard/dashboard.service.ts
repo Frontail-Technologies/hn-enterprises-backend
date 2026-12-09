@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, lte, ne, or, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, inArray, lt, lte, ne, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@db";
 import {
   attendance,
@@ -134,6 +134,12 @@ async function getSubmittedBillsCount(scope: Scope) {
   return row?.value ?? 0;
 }
 
+/**
+ * A stock alert: the stock is at or under a reorder level that was set (above 0), or below 0.
+ * Items with no reorder level that simply have none in store are not alerts.
+ */
+const STOCK_ALERT = or(and(gt(materials.reorderLevel, "0"), lte(materials.currentBalance, materials.reorderLevel)), lt(materials.currentBalance, "0"));
+
 /** The store is company-wide, so it is left out for someone limited to some projects. */
 async function getStockAlertsCount(companyWide: boolean) {
   if (!companyWide) return 0;
@@ -141,7 +147,7 @@ async function getStockAlertsCount(companyWide: boolean) {
   const [row] = await db
     .select({ value: count() })
     .from(materials)
-    .where(lte(materials.currentBalance, materials.reorderLevel));
+    .where(STOCK_ALERT);
   return row?.value ?? 0;
 }
 
@@ -166,12 +172,13 @@ async function getSubmittedPaymentsCount(scope: Scope) {
   return row?.value ?? 0;
 }
 
-async function getBillingPendingAmount(scope: Scope, range: { from: Date; to: Date }) {
+/** Everything still to be received on bills sent (not only bills dated in the period), as the Billing page. */
+async function getBillingPendingAmount(scope: Scope) {
   const db = getDb();
   const [row] = await db.execute<{ value: string }>(sql`
     SELECT COALESCE(SUM(total_amount + tax - tds_income - tds_gst - prs - (bank_guarantee - bg_released) - (hold_amount - hold_released) - paid_amount), 0) as value
     FROM bills
-    WHERE bill_type = 'standard' AND status <> 'draft' AND bill_date >= ${range.from.toISOString()} AND bill_date <= ${range.to.toISOString()}
+    WHERE bill_type = 'standard' AND status <> 'draft'
     ${scopeSql("project_id", scope)}
   `);
   return Number(row?.value ?? 0);
@@ -277,7 +284,7 @@ async function getAdminMetrics(
     getStockAlertsCount(companyWide),
     getPendingSurveysCount(scope),
     getSubmittedPaymentsCount(scope),
-    getBillingPendingAmount(scope, range),
+    getBillingPendingAmount(scope),
     getMonthlyExpensesAmount(scope, range),
     getDprPendingCount(scope, range),
     getFieldUpdatesCount(scope, range),
@@ -320,7 +327,7 @@ async function getAdminMetrics(
       label: "Billing Pending",
       value: money(billingPending),
       helperText: "Receivable amount",
-      href: `/dashboard/summary/billing-pending?${periodQuery}`,
+      href: `/dashboard/summary/billing-pending?${scopeQuery}`,
     },
     {
       id: "monthly-expenses",
@@ -413,7 +420,7 @@ async function getAlerts(scope: Scope, companyWide: boolean): Promise<DashboardA
         reorderLevel: materials.reorderLevel,
       })
       .from(materials)
-      .where(and(lte(materials.currentBalance, materials.reorderLevel), companyWide ? undefined : sql`false`))
+      .where(and(STOCK_ALERT, companyWide ? undefined : sql`false`))
       .limit(6),
     db
       .select({
