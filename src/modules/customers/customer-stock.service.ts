@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { customers, materials, materialTransactions } from "@db/schema";
+import { customers, materials, materialTransactions, users } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { assertCustomerAccess } from "@modules/projects/project-access.service";
 import { materialsService } from "@modules/materials/materials.service";
@@ -10,13 +10,19 @@ import type { AuthTokenPayload } from "@types";
 /** One material of the drawing (the issue slip's name). */
 export type DrawingStockItem = { name: string; qty: number; unit: string };
 
+/**
+ * Whose consumption it is: the customer's plumber (their plumber balance), or a supervisor who
+ * took the material from the store (what is entered under that supervisor).
+ */
+export type DrawingStockHolder = { kind: "plumber" } | { kind: "supervisor"; supervisorId: string };
+
 export type DrawingStockRow = {
   name: string;
   unit: string;
   qty: number;
   /** The stock master item it was matched to (by name); null: not in the master. */
   materialId: string | null;
-  /** What the plumber holds of it (issued - returned - consumed), not counting this drawing's earlier entry. */
+  /** What the plumber / supervisor holds of it (issued - returned - consumed), not counting this drawing's earlier entry. */
   held: number;
   /** How much more has to be issued to the plumber for this ("kitna laana hai"). */
   short: number;
@@ -33,7 +39,13 @@ const round = (value: number) => Math.round(value * 1000) / 1000;
  * entries an earlier post of this drawing made and makes new ones. Short stock doesn't stop it: the
  * entry is made with a note, and the shortfall is returned so the issue to the plumber can follow.
  */
-export async function stockFromDrawing(customerId: string, items: DrawingStockItem[], confirm: boolean, currentUser: AuthTokenPayload) {
+export async function stockFromDrawing(
+  customerId: string,
+  items: DrawingStockItem[],
+  confirm: boolean,
+  currentUser: AuthTokenPayload,
+  holder: DrawingStockHolder = { kind: "plumber" },
+) {
   await assertCustomerAccess(currentUser, customerId);
   const db = getDb();
   const [customer] = await db
@@ -50,7 +62,21 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
     .where(eq(customers.id, customerId))
     .limit(1);
   if (!customer) throw new Error("Customer not found");
-  if (!customer.plumberId) throw new Error("Assign a plumber to this customer first: the material is entered as that plumber's consumption");
+  let supervisor: { id: string; name: string } | null = null;
+  if (holder.kind === "supervisor") {
+    if (!/^[0-9a-f-]{36}$/i.test(holder.supervisorId)) throw new Error("Pick a supervisor");
+    const [row] = await db
+      .select({ id: users.id, name: users.name, role: users.role })
+      .from(users)
+      .where(eq(users.id, holder.supervisorId))
+      .limit(1);
+    if (!row || row.role !== "supervisor") throw new Error("Pick a supervisor");
+    supervisor = { id: row.id, name: row.name };
+  } else if (!customer.plumberId) {
+    throw new Error("Assign a plumber to this customer first, or enter the material under a supervisor");
+  }
+  const holderName = supervisor ? supervisor.name : customer.plumberName;
+  const holderFilter = supervisor ? sql`supervisor_id = ${supervisor.id}::uuid` : sql`plumber_id = ${customer.plumberId}::uuid`;
 
   // The same material twice (e.g. typed twice) counts once, added up.
   const wanted = new Map<string, DrawingStockItem>();
@@ -71,7 +97,13 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
   // This drawing's earlier entries that are still standing (not reversed yet).
   const reference = referenceFor(customerId);
   const earlier = await db
-    .select({ id: materialTransactions.id, materialId: materialTransactions.materialId, quantity: materialTransactions.quantity })
+    .select({
+      id: materialTransactions.id,
+      materialId: materialTransactions.materialId,
+      quantity: materialTransactions.quantity,
+      plumberId: materialTransactions.plumberId,
+      supervisorId: materialTransactions.supervisorId,
+    })
     .from(materialTransactions)
     .where(
       and(
@@ -83,7 +115,9 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
       ),
     );
   const earlierByMaterial = new Map<string, number>();
-  for (const row of earlier) earlierByMaterial.set(row.materialId, (earlierByMaterial.get(row.materialId) ?? 0) + Number(row.quantity));
+  // Only an earlier entry under the same person is given back to what they hold.
+  const sameHolder = (row: (typeof earlier)[number]) => (supervisor ? row.supervisorId === supervisor.id : !!row.plumberId && row.plumberId === customer.plumberId);
+  for (const row of earlier) if (sameHolder(row)) earlierByMaterial.set(row.materialId, (earlierByMaterial.get(row.materialId) ?? 0) + Number(row.quantity));
 
   const rows: DrawingStockRow[] = [];
   for (const [key, item] of wanted) {
@@ -99,7 +133,7 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
           WHEN 'adjustment' THEN quantity_delta
           ELSE 0 END), 0) AS held
         FROM material_transactions
-        WHERE plumber_id = ${customer.plumberId}::uuid AND material_id = ${material.id}::uuid
+        WHERE ${holderFilter} AND material_id = ${material.id}::uuid
       `);
       // Posting again first takes back what the earlier post consumed.
       held = round(Number(row?.held ?? 0) + (earlierByMaterial.get(material.id) ?? 0));
@@ -107,7 +141,15 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
     rows.push({ name: item.name, unit: material?.unit ?? item.unit, qty: item.qty, materialId: material?.id ?? null, held, short: material ? round(Math.max(0, item.qty - Math.max(held, 0))) : 0 });
   }
 
-  const summary = { plumberId: customer.plumberId, plumberName: customer.plumberName, earlierEntries: earlier.length, rows };
+  const summary = {
+    holder: supervisor ? ("supervisor" as const) : ("plumber" as const),
+    holderName,
+    plumberId: customer.plumberId,
+    plumberName: customer.plumberName,
+    supervisorId: supervisor?.id ?? null,
+    earlierEntries: earlier.length,
+    rows,
+  };
   if (!confirm) return { ...summary, posted: 0 };
 
   const entered = rows.filter((row) => row.materialId);
@@ -121,14 +163,16 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
         type: "consumption",
         quantity: row.qty,
         transactionDate: today,
-        plumberId: customer.plumberId,
+        // A supervisor's entry is theirs alone (not the plumber's balance).
+        plumberId: supervisor ? undefined : customer.plumberId!,
+        supervisorId: supervisor?.id,
         customerId,
         projectId: customer.projectId ?? undefined,
         reportNo: customer.reportNo ?? undefined,
         referenceNo: reference,
         remarks: REMARK,
         allowShortage: "true",
-        shortageReason: "issue to the plumber pending",
+        shortageReason: supervisor ? "issue to the supervisor pending" : "issue to the plumber pending",
       },
       currentUser.id,
       currentUser,
@@ -140,7 +184,7 @@ export async function stockFromDrawing(customerId: string, items: DrawingStockIt
     action: "Material From Isometric Drawing",
     recordId: customerId,
     projectId: customer.projectId,
-    description: `Entered ${entered.length} material${entered.length === 1 ? "" : "s"} of ${customer.name ?? customer.bp ?? "a customer"}'s drawing as ${customer.plumberName ?? "the plumber"}'s consumption${earlier.length ? ` (replacing ${earlier.length} earlier entries)` : ""}`,
+    description: `Entered ${entered.length} material${entered.length === 1 ? "" : "s"} of ${customer.name ?? customer.bp ?? "a customer"}'s drawing as ${holderName ?? (supervisor ? "the supervisor" : "the plumber")}'s consumption${supervisor ? " (supervisor)" : ""}${earlier.length ? ` (replacing ${earlier.length} earlier entries)` : ""}`,
   });
   return { ...summary, posted: entered.length };
 }
