@@ -59,14 +59,17 @@ export const paramsSchema = t.Object({
   testPressure: paramText,
   reamingHole: paramText,
   carrierPipe: paramText,
+  machineName: paramText,
 });
 
 export const landmarkSchema = t.Object({
   id: t.String({ maxLength: 40 }),
   label: t.String({ maxLength: 120 }),
-  kind: t.Union(["house", "shop", "wall", "pole", "drain", "tree", "culvert", "gate", "plot", "worship", "petrol", "hospital", "other"].map((value) => t.Literal(value))),
+  kind: t.Union(["house", "shop", "wall", "pole", "drain", "tree", "culvert", "gate", "plot", "worship", "petrol", "hospital", "road", "other"].map((value) => t.Literal(value))),
   side: t.Union([t.Literal("above"), t.Literal("below")]),
   atMetres: t.Number({ minimum: 0, maximum: 100000 }),
+  offsetMetres: t.Optional(t.Number({ minimum: 0, maximum: 1000 })),
+  depth: short(20),
 });
 
 const STATION_MARKS = ["coupler", "reducer", "tee", "saddle", "elbow", "endcap", "valve", "transition", "ep", "transformer", "hardRock", "roadCrossing", "drain", "stoneMarker", "plateMarker", "poleMarker"];
@@ -89,9 +92,12 @@ export const planSchema = t.Object({
   bends: t.Optional(
     t.Array(t.Object({ id: t.String({ maxLength: 40 }), atMetres: t.Number({ minimum: 0, maximum: 100000 }), offsetMetres: t.Number({ minimum: -1000, maximum: 1000 }) }), { maxItems: 50 }),
   ),
+  crossAtMetres: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
 });
 
 export const sheetSchema = t.Object({
+  format: t.Optional(t.Union([t.Literal("pbg"), t.Literal("bore_plan")])),
+  reportNo: short(80),
   title: short(300),
   drawingNo: short(80),
   rev: short(20),

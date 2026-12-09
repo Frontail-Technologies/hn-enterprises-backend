@@ -29,12 +29,13 @@ export type HddShotParams = {
   testPressure?: string;
   reamingHole?: string;
   carrierPipe?: string;
+  machineName?: string;
 };
 
-export type HddLandmarkKind = "house" | "shop" | "wall" | "pole" | "drain" | "tree" | "culvert" | "gate" | "plot" | "worship" | "petrol" | "hospital" | "other";
+export type HddLandmarkKind = "house" | "shop" | "wall" | "pole" | "drain" | "tree" | "culvert" | "gate" | "plot" | "worship" | "petrol" | "hospital" | "road" | "other";
 
 /** Something beside the road on the plan view, placed by its distance from the entry pit. */
-export type HddLandmark = { id: string; label: string; kind: HddLandmarkKind; side: "above" | "below"; atMetres: number };
+export type HddLandmark = { id: string; label: string; kind: HddLandmarkKind; side: "above" | "below"; atMetres: number; offsetMetres?: number; depth?: string };
 
 /** Something marked at a station on the AS GRAPH (fittings, poles, rock...). */
 export type HddStationMark =
@@ -80,6 +81,8 @@ export type HddShotPlan = {
   bends?: { id: string; atMetres: number; offsetMetres: number }[];
   /** As-built stations for the AS GRAPH. */
   stations?: HddStation[];
+  /** PBG sheet: the pipe moves from the upper road edge to the lower one here (m). */
+  crossAtMetres?: number;
 };
 
 /** What the line's AS GRAPH sheet prints besides its shots. */
@@ -98,6 +101,8 @@ export type MdpeLineGraph = {
 };
 
 export type HddShotSheet = {
+  format?: "pbg" | "bore_plan";
+  reportNo?: string;
   title?: string;
   drawingNo?: string;
   rev?: string;
