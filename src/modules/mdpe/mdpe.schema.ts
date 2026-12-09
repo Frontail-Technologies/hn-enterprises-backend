@@ -27,6 +27,29 @@ export const lineBodySchema = t.Object({
       warningMat1000: short(40),
       hdpe125: short(40),
       hdpe50: short(40),
+      sr: short(40),
+      paperSize: t.Optional(t.Union([t.Literal("A0"), t.Literal("A1")])),
+      agAb: short(20),
+      contractNo: short(80),
+      subArea: short(80),
+      societyMain: short(80),
+      revisions: t.Optional(
+        t.Array(
+          t.Object({
+            rev: short(10),
+            date: short(20),
+            drawnIni: short(20),
+            drawnSign: short(40),
+            checkedIni: short(20),
+            checkedSign: short(40),
+            approvedIni: short(20),
+            approvedSign: short(40),
+            status: short(40),
+            subject: short(200),
+          }),
+          { maxItems: 3 },
+        ),
+      ),
       notes: t.Optional(t.Array(t.String({ maxLength: 300 }), { maxItems: 12 })),
     }),
   ),
@@ -97,6 +120,7 @@ export const planSchema = t.Object({
 
 export const sheetSchema = t.Object({
   format: t.Optional(t.Union([t.Literal("pbg"), t.Literal("bore_plan")])),
+  graphLabel: t.Optional(t.Union([t.Literal("ot"), t.Literal("job")])),
   reportNo: short(80),
   title: short(300),
   drawingNo: short(80),
