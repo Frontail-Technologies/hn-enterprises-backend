@@ -155,6 +155,45 @@ function deductionValues(input: { tdsIncome?: number; tdsGst?: number; prs?: num
   };
 }
 
+/**
+ * A bill's figures must add up: the deductions (TDS, PRS, bank guarantee, hold) fit in the bill
+ * with tax, what was received fits in what is payable, released BG / hold fit in what was held,
+ * and the due date is not before the bill date.
+ */
+function assertBillFigures(bill: {
+  totalAmount: number;
+  tax: number;
+  tdsIncome: number;
+  tdsGst: number;
+  prs: number;
+  bankGuarantee: number;
+  holdAmount: number;
+  bgReleased?: number;
+  holdReleased?: number;
+  received?: number;
+  billDate?: Date | null;
+  dueDate?: Date | null;
+}) {
+  const gross = round(bill.totalAmount + bill.tax);
+  const deductions = round(bill.tdsIncome + bill.tdsGst + bill.prs + bill.bankGuarantee + bill.holdAmount);
+  if (deductions > gross) throw new Error(`TDS, PRS, bank guarantee and hold (${deductions}) can't be more than the bill with tax (${gross})`);
+  if ((bill.bgReleased ?? 0) > bill.bankGuarantee) throw new Error(`Bank guarantee can't be less than the ${bill.bgReleased} already released`);
+  if ((bill.holdReleased ?? 0) > bill.holdAmount) throw new Error(`Hold amount can't be less than the ${bill.holdReleased} already released`);
+  // Received includes released BG / hold, which come back on top of the net amount.
+  const payable = round(gross - deductions + (bill.bgReleased ?? 0) + (bill.holdReleased ?? 0));
+  if ((bill.received ?? 0) > payable) throw new Error(`${bill.received} is already received; the bill can't be less than that`);
+  if (bill.billDate && bill.dueDate && bill.dueDate.getTime() < bill.billDate.getTime()) throw new Error("Due date can't be before the bill date");
+}
+
+async function assertBillNumberFree(tx: Pick<ReturnType<typeof getDb>, "select">, billNumber: string, billType: "standard" | "hn", exceptId?: string) {
+  const [taken] = await tx
+    .select({ id: bills.id })
+    .from(bills)
+    .where(and(eq(bills.normalizedBillNumber, normalizeKey(billNumber)), eq(bills.billType, billType), exceptId ? ne(bills.id, exceptId) : undefined))
+    .limit(1);
+  if (taken) throw new Error(`Bill number ${billNumber} already exists`);
+}
+
 async function getBillOrThrow(id: string, billingType?: "standard" | "hn") {
   const db = getDb();
   const bill = await db.query.bills.findFirst({
@@ -228,6 +267,18 @@ export const billsService = {
 
   async create(input: CreateBillBody, userId: string) {
     const db = getDb();
+    assertBillFigures({
+      totalAmount: Number(input.totalAmount),
+      tax: Number(input.tax ?? 0),
+      tdsIncome: Number(input.tdsIncome ?? 0),
+      tdsGst: Number(input.tdsGst ?? 0),
+      prs: Number(input.prs ?? 0),
+      bankGuarantee: Number(input.bankGuarantee ?? 0),
+      holdAmount: Number(input.holdAmount ?? 0),
+      billDate: input.billDate ? new Date(input.billDate) : null,
+      dueDate: input.dueDate ? new Date(input.dueDate) : null,
+    });
+    await assertBillNumberFree(db, input.billNumber, input.billingType ?? "standard");
     const [bill] = await db
       .insert(bills)
       .values({
@@ -265,7 +316,23 @@ export const billsService = {
     });
 
     const bill = await getDb().transaction(async (tx) => {
-      await getEditableBill(tx, id, userId);
+      const existing = await getEditableBill(tx, id, userId);
+      const pick = (next: number | undefined, current: string | number | null) => (next != null ? Number(next) : Number(current ?? 0));
+      assertBillFigures({
+        totalAmount: pick(input.totalAmount, existing.totalAmount),
+        tax: pick(input.tax, existing.tax),
+        tdsIncome: pick(input.tdsIncome, existing.tdsIncome),
+        tdsGst: pick(input.tdsGst, existing.tdsGst),
+        prs: pick(input.prs, existing.prs),
+        bankGuarantee: pick(input.bankGuarantee, existing.bankGuarantee),
+        holdAmount: pick(input.holdAmount, existing.holdAmount),
+        bgReleased: Number(existing.bgReleased ?? 0),
+        holdReleased: Number(existing.holdReleased ?? 0),
+        received: Number(existing.paidAmount ?? 0),
+        billDate: input.billDate ? new Date(input.billDate) : existing.billDate,
+        dueDate: input.dueDate ? new Date(input.dueDate) : existing.dueDate,
+      });
+      if (input.billNumber) await assertBillNumberFree(tx, input.billNumber, existing.billType, id);
       const [updated] = await tx
         .update(bills)
         .set({
