@@ -1,4 +1,4 @@
-import { normalizeFittingsSection, fittingMaterials } from "./customer-fittings";
+import { normalizeFittingsSection, fittingMaterials, normalizeListSection } from "./customer-fittings";
 import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { complaints, customerDocuments, customerLmcPipeRecords, customerNotes, customers, plumbers, users, workProgressUpdates, workStageEnum } from "@db/schema";
@@ -805,7 +805,7 @@ export const customersService = {
     const jsonSections: Record<string, Record<string, unknown>> = {};
     for (const key of JSON_SECTION_KEYS) {
       const section = input[key];
-      if (section) jsonSections[key] = key === "fittingsAccessories" ? normalizeFittingsSection(section) : section;
+      if (section) jsonSections[key] = normalizeListSection(key, section);
     }
 
     const [customer] = await db
@@ -968,7 +968,7 @@ export const customersService = {
         }
 
         jsonPatch[key] = { ...oldSection, ...section, ...reviewStamps };
-        if (key === "fittingsAccessories") jsonPatch[key] = normalizeFittingsSection(jsonPatch[key], section);
+        jsonPatch[key] = normalizeListSection(key, jsonPatch[key], section);
 
         if (Object.prototype.hasOwnProperty.call(section, "completion")) {
           const incoming = (section as { completion?: unknown }).completion;
@@ -1242,7 +1242,7 @@ export const customersService = {
         }
 
         jsonPatch[key] = { ...oldSection, ...section, ...reviewStamps };
-        if (key === "fittingsAccessories") jsonPatch[key] = normalizeFittingsSection(jsonPatch[key], section);
+        jsonPatch[key] = normalizeListSection(key, jsonPatch[key], section);
 
         if (Object.prototype.hasOwnProperty.call(section, "completion")) {
           const incoming = (section as { completion?: unknown }).completion;

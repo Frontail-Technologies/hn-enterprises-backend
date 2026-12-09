@@ -73,53 +73,135 @@ export const FITTING_SECTION_KEYS = new Set(["fittingsOneAndHalfInchQuantity", "
 type Section = Record<string, unknown>;
 const text = (value: unknown) => (value === null || value === undefined ? "" : String(value).trim());
 const round = (value: number) => String(Math.round(value * 1000) / 1000);
+const nameKey = (name: string) => name.replace(/\s+/g, "").toLowerCase();
 
-/** The section's materials list (name -> qty), read from the list or from the old fixed fields. */
-export function fittingMaterials(section: Section | null | undefined): Record<string, string> {
-  const own = section?.materials;
-  if (own && typeof own === "object" && !Array.isArray(own)) {
-    return Object.fromEntries(Object.entries(own as Section).map(([name, qty]) => [name, text(qty)]).filter(([name, qty]) => name.trim() && qty));
+/** The list helpers of one section whose materials used to be fixed fields (`legacy`: field -> material). */
+function materialSection(legacy: Record<string, string>) {
+  /** The section's materials list (name -> qty), read from the list or from the old fixed fields. */
+  function materialsOf(section: Section | null | undefined): Record<string, string> {
+    const own = section?.materials;
+    if (own && typeof own === "object" && !Array.isArray(own)) {
+      return Object.fromEntries(Object.entries(own as Section).map(([name, qty]) => [name, text(qty)]).filter(([name, qty]) => name.trim() && qty));
+    }
+    return fromLegacy(section ?? {});
   }
-  return fromLegacy(section ?? {});
-}
 
-function fromLegacy(section: Section) {
-  const out: Record<string, string> = {};
-  for (const [key, name] of Object.entries(LEGACY_FITTING_NAMES)) {
-    const qty = text(section[key]);
-    // Blank and 0 are no fitting (older apps filled some fields with "0").
-    if (!qty || Number(qty) === 0) continue;
-    // Two old fields for one material (3/4" x 3" nipple) are the same count written twice: the larger.
-    out[name] = out[name] && Number.isFinite(Number(qty)) && Number.isFinite(Number(out[name])) ? round(Math.max(Number(out[name]), Number(qty))) : out[name] || qty;
+  function fromLegacy(section: Section) {
+    const out: Record<string, string> = {};
+    for (const [key, name] of Object.entries(legacy)) {
+      const qty = text(section[key]);
+      // Blank and 0 are no fitting (older apps filled some fields with "0").
+      if (!qty || Number(qty) === 0) continue;
+      // Two old fields for one material (3/4" x 3" nipple) are the same count written twice: the larger.
+      out[name] = out[name] && Number.isFinite(Number(qty)) && Number.isFinite(Number(out[name])) ? round(Math.max(Number(out[name]), Number(qty))) : out[name] || qty;
+    }
+    return out;
   }
-  return out;
+
+  /**
+   * The section as it is stored: old fixed fields go into the materials list and are dropped.
+   * `incoming` is what the client sent: when it carries `materials` that list is the new one; an
+   * older app sending fixed fields only sets those materials (blank ones are left alone, so an app
+   * that can't show the list doesn't wipe it).
+   */
+  function normalize(merged: Section, incoming?: Section): Section {
+    const out: Section = {};
+    for (const [key, value] of Object.entries(merged)) if (!(key in legacy) && key !== "materials") out[key] = value;
+    const hasList = !!merged.materials && typeof merged.materials === "object" && !Array.isArray(merged.materials);
+    const materials =
+      !incoming || "materials" in incoming || !hasList
+        ? materialsOf(merged)
+        : // Older client: the stored list, with the fields it filled in set.
+          { ...materialsOf(merged), ...fromLegacy(incoming) };
+    if (Object.keys(materials).length) out.materials = materials;
+    return out;
+  }
+
+  return { materialsOf, normalize };
 }
 
-/**
- * The section as it is stored: old fixed fields go into the materials list and are dropped.
- * `incoming` is what the client sent: when it carries `materials` that list is the new one; an
- * older app sending fixed fields only sets those materials (blank ones are left alone, so an app
- * that can't show the list doesn't wipe it).
- */
-export function normalizeFittingsSection(merged: Section, incoming?: Section): Section {
-  const out: Section = {};
-  for (const [key, value] of Object.entries(merged)) if (!(key in LEGACY_FITTING_NAMES) && key !== "materials") out[key] = value;
-  const hasList = !!merged.materials && typeof merged.materials === "object" && !Array.isArray(merged.materials);
-  const materials =
-    !incoming || "materials" in incoming || !hasList
-      ? fittingMaterials(merged)
-      : // Older client: the stored list, with the fields it filled in set.
-        { ...fittingMaterials(merged), ...fromLegacy(incoming) };
-  if (Object.keys(materials).length) out.materials = materials;
-  return out;
-}
+const gi = materialSection(LEGACY_FITTING_NAMES);
+export const fittingMaterials = gi.materialsOf;
+export const normalizeFittingsSection = gi.normalize;
 
 /** How many of a material the section has (by name, case and spacing ignored); 0 when none. */
 export function fittingQty(section: Section | null | undefined, name: string) {
-  const key = name.replace(/\s+/g, "").toLowerCase();
+  const key = nameKey(name);
   let total = 0;
   for (const [material, qty] of Object.entries(fittingMaterials(section))) {
-    if (material.replace(/\s+/g, "").toLowerCase() === key) total += Number(qty) || 0;
+    if (nameKey(material) === key) total += Number(qty) || 0;
   }
   return total;
+}
+
+/**
+ * MDPE fittings (the service line from the main to the TF) work the same way:
+ * `mdpeFittings.materials`, stock-master names. The old fixed fields read as these names.
+ */
+export const LEGACY_MDPE_NAMES: Record<string, string> = {
+  saddle90To32Mm: "SADDLE 90X32 MM",
+  saddle90Mm: "SADDLE 90 MM",
+  saddle63To32Mm: "SADDLE 63X32 MM",
+  saddle32To20Mm: "SADDLE 32X20 MM",
+  tee90Mm: "TEE 90 MM",
+  tee32Mm: "TEE 32 MM",
+  tee20Mm: "TEE 20 MM",
+  reducerCoupler90To63Mm: "REDUCER COUPLER 90X63 MM",
+  reducerCoupler63To32Mm: "REDUCER COUPLER 63X32 MM",
+  reducerCoupler32To20Mm: "REDUCER COUPLER 32X20 MM",
+  coupler90Mm: "COUPLER 90 MM",
+  coupler32Mm: "COUPLER 32 MM",
+  coupler20Mm: "COUPLER 20 MM",
+  endCap90Mm: "END CAP 90 MM",
+};
+
+const mdpe = materialSection(LEGACY_MDPE_NAMES);
+export const mdpeMaterials = mdpe.materialsOf;
+export const normalizeMdpeSection = mdpe.normalize;
+
+/**
+ * What an MDPE fitting is, whatever the stock master calls it: kind + sizes, big first
+ * ("MDPE SADDLE 63MM X 32MM", "Saddle 63-32 mm" -> "saddle:63x32"). Null: not an MDPE fitting.
+ */
+export function mdpeSignature(name: string) {
+  const upper = name.toUpperCase();
+  const kind = /SADDLE/.test(upper)
+    ? "saddle"
+    : /END\s*CAP/.test(upper)
+      ? "endcap"
+      : /REDUC/.test(upper) && /COUPL|SOCKET/.test(upper)
+        ? "reducer"
+        : /TEE/.test(upper)
+          ? "tee"
+          : /ELBOW|BEND/.test(upper)
+            ? "elbow"
+            : /COUPL|SOCKET/.test(upper)
+              ? "coupler"
+              : /VALVE/.test(upper)
+                ? "valve"
+                : null;
+  if (!kind) return null;
+  // Grade / pressure class are not sizes (PE100, SDR 11, PN 10).
+  const bare = upper.replace(/\b(?:PE|SDR|PN)\s*-?\s*\d+(?:\.\d+)?/g, " ");
+  const sizes = [...new Set((bare.match(/\d+(?:\.\d+)?/g) ?? []).map(Number))].sort((a, b) => b - a);
+  if (!sizes.length) return null;
+  // A coupler between two sizes is a reducer coupler, whatever the name says.
+  return `${kind === "coupler" && sizes.length > 1 ? "reducer" : kind}:${sizes.join("x")}`;
+}
+
+/** How many MDPE fittings of one kind and size the section has (any stock name); 0 when none. */
+export function mdpeQty(section: Section | null | undefined, name: string) {
+  const want = mdpeSignature(name) ?? nameKey(name);
+  let total = 0;
+  for (const [material, qty] of Object.entries(mdpeMaterials(section))) {
+    if ((mdpeSignature(material) ?? nameKey(material)) === want) total += Number(qty) || 0;
+  }
+  return total;
+}
+
+/** The section normalizer for a customer JSON section key, if its materials are a list. */
+export function normalizeListSection(key: string, merged: Section, incoming?: Section): Section {
+  if (key === "fittingsAccessories") return normalizeFittingsSection(merged, incoming);
+  if (key === "mdpeFittings") return normalizeMdpeSection(merged, incoming);
+  return merged;
 }

@@ -194,6 +194,8 @@ type CustomerLmcCivilPayload = {
 };
 
 type CustomerMdpeFittingsPayload = {
+  /** Stock-master material name -> qty (see customer-fittings.ts); the fixed fields below are the old form. */
+  materials?: Record<string, string>;
   saddle90To32Mm?: string;
   saddle90Mm?: string;
   saddle63To32Mm?: string;

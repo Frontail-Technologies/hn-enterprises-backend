@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { fittingMaterials, fittingQty, normalizeFittingsSection } from "./customer-fittings";
+import { fittingMaterials, fittingQty, mdpeQty, mdpeSignature, normalizeFittingsSection, normalizeMdpeSection } from "./customer-fittings";
 
 describe("customer fittings list", () => {
   it("reads old fixed fields as stock materials", () => {
@@ -25,5 +25,23 @@ describe("customer fittings list", () => {
 
   it("counts by name ignoring case and spaces", () => {
     expect(fittingQty({ materials: { '1/2"  gi tee': "2" } }, '1/2" GI TEE')).toBe(2);
+  });
+});
+
+describe("MDPE fittings list", () => {
+  it("reads old fixed fields as materials and drops them", () => {
+    const old = { saddle63To32Mm: "1", tee20Mm: "0", coupler32Mm: "2", completion: { completedAt: "x" } };
+    expect(normalizeMdpeSection(old)).toEqual({ completion: { completedAt: "x" }, materials: { "SADDLE 63X32 MM": "1", "COUPLER 32 MM": "2" } });
+  });
+
+  it("knows a fitting by kind and size whatever its stock name", () => {
+    expect(mdpeSignature("MDPE SADDLE 63MM X 32MM PE100 SDR11")).toBe("saddle:63x32");
+    expect(mdpeSignature("Saddle 32-63 mm")).toBe("saddle:63x32");
+    expect(mdpeSignature("REDUCER COUPLER 32X20 MM")).toBe("reducer:32x20");
+    expect(mdpeSignature("MDPE COUPLER 20MM")).toBe("coupler:20");
+    expect(mdpeSignature("TEE 32 X 20 MM")).toBe("tee:32x20");
+    expect(mdpeSignature("END CAP 90MM")).toBe("endcap:90");
+    expect(mdpeQty({ materials: { "MDPE SADDLE 63MM X 32MM": "2", "SADDLE 63X32 MM": "1" } }, "SADDLE 63X32 MM")).toBe(3);
+    expect(mdpeQty({ saddle32To20Mm: "4" }, "Saddle 32x20")).toBe(4);
   });
 });

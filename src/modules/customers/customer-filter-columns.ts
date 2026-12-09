@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { customers } from "@db/schema";
-import { LEGACY_FITTING_NAMES } from "./customer-fittings";
+import { LEGACY_FITTING_NAMES, LEGACY_MDPE_NAMES } from "./customer-fittings";
 import { CUSTOMER_COLUMN_CATALOG, type CustomerColumnType } from "./customer-columns.catalog";
 
 /**
@@ -19,8 +19,10 @@ import { CUSTOMER_COLUMN_CATALOG, type CustomerColumnType } from "./customer-col
 
 const FIELD = (column: string, field: string) => sql.raw(`(customers.${column}->>'${field}')`);
 /** A fitting: from the materials list (by its stock name), else the old fixed field. */
-const FITTING = (field: string) =>
-  sql.raw(`coalesce(customers.fittings_accessories->'materials'->>'${LEGACY_FITTING_NAMES[field].replace(/'/g, "''")}', customers.fittings_accessories->>'${field}')`);
+const FITTING = (column: string, name: string, field: string) =>
+  sql.raw(`coalesce(customers.${column}->'materials'->>'${name.replace(/'/g, "''")}', customers.${column}->>'${field}')`);
+/** Sections whose materials are a list now, and the stock name each old field reads as. */
+const LIST_SECTIONS: Record<string, Record<string, string>> = { fittings_accessories: LEGACY_FITTING_NAMES, mdpe_fittings: LEGACY_MDPE_NAMES };
 const PIPE = (size: string, column: string) =>
   sql.raw(
     `(SELECT ${column}::text FROM customer_lmc_pipe_records p WHERE p.customer_id = customers.id AND p.pipe_size = '${size}' LIMIT 1)`,
@@ -235,7 +237,7 @@ export const CUSTOMER_FILTER_COLUMNS: Record<string, SQLWrapper> = {
   updatedAt: sql.raw("(customers.updated_at::text)"),
   ...Object.fromEntries(
     Object.entries(SECTION_FIELDS).flatMap(([column, fields]) =>
-      Object.entries(fields).map(([key, field]) => [key, column === "fittings_accessories" && LEGACY_FITTING_NAMES[field] ? FITTING(field) : FIELD(column, field)]),
+      Object.entries(fields).map(([key, field]) => [key, LIST_SECTIONS[column]?.[field] ? FITTING(column, LIST_SECTIONS[column][field], field) : FIELD(column, field)]),
     ),
   ),
   ...PIPE_COLUMNS,
