@@ -113,6 +113,8 @@ type CustomerValvesRegulatorsPayload = {
 };
 
 type CustomerFittingsAccessoriesPayload = {
+  /** Stock-master material name -> qty (see customer-fittings.ts); the fixed fields below are the old form. */
+  materials?: Record<string, string>;
   clampHalfInch?: string;
   clamp3InchToHalfInch?: string;
   elbowHalfInch?: string;

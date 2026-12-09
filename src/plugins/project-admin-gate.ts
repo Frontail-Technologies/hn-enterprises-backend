@@ -131,6 +131,7 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "GET /customers/ids": open,
   "GET /customers/filter-options": open,
   "GET /customers/columns": open,
+  "GET /customers/fitting-materials": open,
   "PUT /customers/columns": open,
   "DELETE /customers/columns": open,
   "POST /customers/meter-scan": bodyLinks,

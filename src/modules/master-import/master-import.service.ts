@@ -1,3 +1,4 @@
+import { normalizeFittingsSection } from "@modules/customers/customer-fittings";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import {
@@ -575,7 +576,7 @@ async function insertImportCustomers(tx: Tx, items: PendingImportRow[], userId: 
       survey: emptyToNull(row.survey),
       giMeasurements,
       valvesRegulators: emptyToNull(row.valvesRegulators),
-      fittingsAccessories: emptyToNull(row.fittingsAccessories),
+      fittingsAccessories: emptyToNull(row.fittingsAccessories ? normalizeFittingsSection(row.fittingsAccessories as Record<string, unknown>) : row.fittingsAccessories),
       lmcPipelineWork: emptyToNull(row.lmcPipelineWork),
       mdpeFittings: emptyToNull(row.mdpeFittings),
       commissioningConversion: emptyToNull(row.commissioningConversion),

@@ -1,4 +1,7 @@
 import { Elysia, t } from "elysia";
+import { asc } from "drizzle-orm";
+import { getDb } from "@db";
+import { materials } from "@db/schema";
 import { stockFromDrawing } from "./customer-stock.service";
 import { auth } from "@plugins";
 import { lockGuard } from "@modules/locks/lock-guard";
@@ -49,6 +52,23 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
   })
   // Static path, registered ahead of `/:id` for clarity (matches the bulk
   // routes' convention below - Elysia already prioritizes static routes).
+  // The stock master's materials, for picking a customer's fittings & accessories.
+  .get(
+    "/fitting-materials",
+    async ({ set }) => {
+      try {
+        const rows = await getDb()
+          .select({ id: materials.id, name: materials.name, unit: materials.unit, category: materials.category })
+          .from(materials)
+          .orderBy(asc(materials.category), asc(materials.name));
+        return ok(rows);
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to load the materials") };
+      }
+    },
+    { requireAuth: true },
+  )
   .get(
     "/columns",
     ({ currentUser, set }) => customersController.getColumns({ currentUser, set }),

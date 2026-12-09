@@ -1,3 +1,4 @@
+import { normalizeFittingsSection, fittingMaterials } from "./customer-fittings";
 import { and, asc, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { complaints, customerDocuments, customerLmcPipeRecords, customerNotes, customers, plumbers, users, workProgressUpdates, workStageEnum } from "@db/schema";
@@ -539,28 +540,42 @@ export const customersService = {
     const existing = await getCustomerOrThrow(id);
     const filled: { section: string; field: string; value: string; was?: string }[] = [];
     const blank = (value: unknown) => String(value ?? "").trim() === "";
-    const merge = (section: "giMeasurements" | "valvesRegulators" | "fittingsAccessories") => {
+    const merge = (section: "giMeasurements" | "valvesRegulators") => {
       const current = { ...((existing[section] as Record<string, unknown> | null) ?? {}) };
       for (const [field, raw] of Object.entries(input[section] ?? {})) {
         const value = String(raw ?? "").trim();
         if (!value || !Number.isFinite(Number(value))) continue;
-        // 1/2" elbows typed as M/F elbows count as typed.
-        const twins = field === "elbowHalfInch" ? ["mfElbowHalfInch"] : [];
-        const typed = ![field, ...twins].every((name) => blank(current[name]));
+        const typed = !blank(current[field]);
         if (typed && !replace.has(`${section}.${field}`)) continue;
-        const was = typed ? [field, ...twins].map((name) => String(current[name] ?? "").trim()).filter(Boolean).join(" + ") : undefined;
-        if (typed && String(current[field] ?? "").trim() === value && twins.every((name) => blank(current[name]))) continue;
+        if (typed && String(current[field] ?? "").trim() === value) continue;
+        const was = typed ? String(current[field] ?? "").trim() : undefined;
         current[field] = value;
-        // Replacing 1/2" elbows: the drawing's count is the total, so the M/F part is cleared.
-        if (typed) for (const twin of twins) current[twin] = "";
         filled.push({ section, field, value, ...(was ? { was } : {}) });
       }
       return current;
     };
+    // Fittings: a list of stock materials by name (old fixed fields read as their material).
+    const mergeFittings = () => {
+      const section = normalizeFittingsSection({ ...((existing.fittingsAccessories as Record<string, unknown> | null) ?? {}) });
+      const materials = { ...fittingMaterials(section) };
+      const keyOf = (name: string) => name.replace(/\s+/g, "").toLowerCase();
+      for (const [name, raw] of Object.entries(input.fittingsAccessories ?? {})) {
+        const value = String(raw ?? "").trim();
+        if (!name.trim() || !value || !Number.isFinite(Number(value))) continue;
+        const stored = Object.keys(materials).find((key) => keyOf(key) === keyOf(name));
+        const was = stored ? materials[stored] : "";
+        if (was && !replace.has(`fittingsAccessories.${name}`)) continue;
+        if (was === value) continue;
+        if (stored) delete materials[stored];
+        materials[stored ?? name] = value;
+        filled.push({ section: "fittingsAccessories", field: name, value, ...(was ? { was } : {}) });
+      }
+      return { ...section, materials };
+    };
     const sections = {
       giMeasurements: merge("giMeasurements"),
       valvesRegulators: merge("valvesRegulators"),
-      fittingsAccessories: merge("fittingsAccessories"),
+      fittingsAccessories: mergeFittings(),
     };
     if (!filled.length) return { filled };
     await getDb()
@@ -780,7 +795,7 @@ export const customersService = {
     const jsonSections: Record<string, Record<string, unknown>> = {};
     for (const key of JSON_SECTION_KEYS) {
       const section = input[key];
-      if (section) jsonSections[key] = section;
+      if (section) jsonSections[key] = key === "fittingsAccessories" ? normalizeFittingsSection(section) : section;
     }
 
     const [customer] = await db
@@ -943,6 +958,7 @@ export const customersService = {
         }
 
         jsonPatch[key] = { ...oldSection, ...section, ...reviewStamps };
+        if (key === "fittingsAccessories") jsonPatch[key] = normalizeFittingsSection(jsonPatch[key], section);
 
         if (Object.prototype.hasOwnProperty.call(section, "completion")) {
           const incoming = (section as { completion?: unknown }).completion;
@@ -1216,6 +1232,7 @@ export const customersService = {
         }
 
         jsonPatch[key] = { ...oldSection, ...section, ...reviewStamps };
+        if (key === "fittingsAccessories") jsonPatch[key] = normalizeFittingsSection(jsonPatch[key], section);
 
         if (Object.prototype.hasOwnProperty.call(section, "completion")) {
           const incoming = (section as { completion?: unknown }).completion;
