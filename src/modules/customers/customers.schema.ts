@@ -157,11 +157,11 @@ export const saveIsometricDrawingBodySchema = t.Object({
       t.Object({
         id: t.String({ maxLength: 64 }),
         kind: t.Union(
-          ["valve", "regulator", "meter", "appliance", "socket", "union", "plug", "clamp", "nipple"].map((value) => t.Literal(value)),
+          ["valve", "regulator", "meter", "appliance", "socket", "union", "plug", "clamp", "nipple", "fitting", "gutka", "rccGuard", "accessory"].map((value) => t.Literal(value)),
         ),
         label: isometricText,
-        // Regulator type, clamp kind or nipple length.
-        variant: t.Optional(t.String({ maxLength: 20 })),
+        // The material's catalogue code (older drawings: regulator type, clamp kind, nipple length).
+        variant: t.Optional(t.String({ maxLength: 40 })),
       }),
       // A branch (tee): the next steps start from the end of step `from` ("" = the start point).
       t.Object({

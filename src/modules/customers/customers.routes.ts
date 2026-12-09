@@ -1,4 +1,5 @@
 import { Elysia, t } from "elysia";
+import { stockFromDrawing } from "./customer-stock.service";
 import { auth } from "@plugins";
 import { lockGuard } from "@modules/locks/lock-guard";
 import type { AuthTokenPayload } from "@types";
@@ -218,6 +219,29 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       params: t.Object({ id: t.String() }),
       body: saveIsometricDrawingBodySchema,
+      beforeHandle: lockGuard("customer", "edit"),
+      requireRole: ["super_admin", "admin"],
+    },
+  )
+  .post(
+    "/:id/stock-from-drawing",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        const result = await stockFromDrawing(params.id, body.items, body.confirm ?? false, currentUser);
+        return ok(result, body.confirm ? "Material entered in the stock sheet" : undefined);
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to enter the material in stock") };
+      }
+    },
+    {
+      params: t.Object({ id: t.String() }),
+      body: t.Object({
+        items: t.Array(t.Object({ name: t.String({ minLength: 1, maxLength: 200 }), qty: t.Number({ minimum: 0, maximum: 100000 }), unit: t.String({ maxLength: 20 }) }), { maxItems: 200 }),
+        // false: only show what would be entered.
+        confirm: t.Optional(t.Boolean()),
+      }),
       beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin"],
     },

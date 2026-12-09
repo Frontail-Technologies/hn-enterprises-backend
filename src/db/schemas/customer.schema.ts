@@ -48,7 +48,7 @@ type CustomerSurveyPayload = {
 
 export type IsometricDirection = "up" | "down" | "left" | "right" | "front" | "back";
 export type IsometricPipeSize = "1/2" | "3/4" | "1";
-export type IsometricItem = "valve" | "regulator" | "meter" | "appliance" | "socket" | "union" | "plug" | "clamp" | "nipple";
+export type IsometricItem = "valve" | "regulator" | "meter" | "appliance" | "socket" | "union" | "plug" | "clamp" | "nipple" | "fitting" | "gutka" | "rccGuard" | "accessory";
 
 /** One line of the isometric drawing: a pipe run, or an item at the point the pipe has reached. */
 export type IsometricStep =
@@ -153,6 +153,20 @@ type CustomerFittingsAccessoriesPayload = {
   reducerSocketOneToThreeQuarterInch?: string;
   reducerSocketOneToHalfInch?: string;
   meterClamp?: string;
+  nippleThreeQuarterBy6Inch?: string;
+  nippleOneBy5Inch?: string;
+  nippleOneHalfBy2Inch?: string;
+  mfElbowThreeQuarterInch?: string;
+  reducerCouplerThreeQuarterToHalfInch?: string;
+  redTeeOneByHalfInch?: string;
+  redTeeOneByThreeQuarterInch?: string;
+  reducerSocketOneHalfToThreeQuarterInch?: string;
+  gutkaHalfInch?: string;
+  gutkaThreeQuarterInch?: string;
+  gutkaOneInch?: string;
+  regulatorBushing?: string;
+  regulatorAdaptor?: string;
+  rccGuard?: string;
   fittingsOneAndHalfInchQuantity?: string;
   fittingsTwoInchQuantity?: string;
   extraGiAbove10Metres?: string;
