@@ -284,6 +284,14 @@ function pbgPlan(sheet: ExcelJS.Worksheet, rods: HddRod[], headerIndex: number, 
   }
   if (dropped) warnings.push(`${dropped} depth number${dropped === 1 ? "" : "s"} on the plan had no landmark in their column and were left out`);
 
+  // Landmarks sit at a rod (the sheet's rows): each snaps to the nearest rod's distance.
+  if (rods.length) {
+    for (const landmark of landmarks) {
+      const nearest = rods.reduce((best, rod) => (Math.abs(rod.distance - landmark.atMetres) < Math.abs(best.distance - landmark.atMetres) ? rod : best), rods[0]);
+      if (Math.abs(nearest.distance - landmark.atMetres) <= rodLength) landmark.atMetres = nearest.distance;
+    }
+  }
+
   // Two bands: the pipe moves to the lower edge where the lower band's numbers start.
   let crossAtMetres: number | null = null;
   if (bandRows.length === 2) {
