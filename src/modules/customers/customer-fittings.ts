@@ -87,10 +87,10 @@ function fromLegacy(section: Section) {
   const out: Record<string, string> = {};
   for (const [key, name] of Object.entries(LEGACY_FITTING_NAMES)) {
     const qty = text(section[key]);
-    if (!qty) continue;
-    const number = Number(qty);
-    // Two old fields for one material (3/4" x 3" nipple) add up.
-    out[name] = out[name] && Number.isFinite(number) ? round(Number(out[name]) + number) : qty;
+    // Blank and 0 are no fitting (older apps filled some fields with "0").
+    if (!qty || Number(qty) === 0) continue;
+    // Two old fields for one material (3/4" x 3" nipple) are the same count written twice: the larger.
+    out[name] = out[name] && Number.isFinite(Number(qty)) && Number.isFinite(Number(out[name])) ? round(Math.max(Number(out[name]), Number(qty))) : out[name] || qty;
   }
   return out;
 }

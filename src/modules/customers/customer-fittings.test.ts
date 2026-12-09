@@ -4,7 +4,7 @@ import { fittingMaterials, fittingQty, normalizeFittingsSection } from "./custom
 describe("customer fittings list", () => {
   it("reads old fixed fields as stock materials", () => {
     const old = { teeHalfInch: "2", nipple3Inch: "1", nippleThreeQuarterBy3Inch: "1", threeQuarterInchTo3Inch: "2", evidence: [] };
-    expect(fittingMaterials(old)).toEqual({ '1/2" GI TEE': "2", 'GI NIPPLE 1/2"x3"': "1", 'GI NIPPLE 3/4"x3"': "3" });
+    expect(fittingMaterials(old)).toEqual({ '1/2" GI TEE': "2", 'GI NIPPLE 1/2"x3"': "1", 'GI NIPPLE 3/4"x3"': "2" });
   });
 
   it("stores the list and drops the old fields", () => {
@@ -16,6 +16,11 @@ describe("customer fittings list", () => {
     const stored = { materials: { "RCC GUARD": "1", '1/2" GI TEE': "1" } };
     const incoming = { teeHalfInch: "3", elbowHalfInch: "" };
     expect(normalizeFittingsSection({ ...stored, ...incoming }, incoming)).toEqual({ materials: { "RCC GUARD": "1", '1/2" GI TEE': "3" } });
+  });
+
+  it("an older app's zeros are no fitting", () => {
+    const incoming = { teeHalfInch: "0", clampHalfInch: "2" };
+    expect(normalizeFittingsSection({ materials: { "RCC GUARD": "1" }, ...incoming }, incoming)).toEqual({ materials: { "RCC GUARD": "1", '1/2" GI CLAMP': "2" } });
   });
 
   it("counts by name ignoring case and spaces", () => {

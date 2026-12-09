@@ -71,9 +71,9 @@ export async function stockFromDrawing(
   let supervisor: { id: string; name: string } | null = null;
   if (holder.supervisorId) {
     if (!UUID.test(holder.supervisorId)) throw new Error("Supervisor not found");
-    const [row] = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, holder.supervisorId)).limit(1);
-    if (!row) throw new Error("Supervisor not found");
-    supervisor = row;
+    const [row] = await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, holder.supervisorId)).limit(1);
+    if (!row || row.role !== "supervisor") throw new Error("Supervisor not found");
+    supervisor = { id: row.id, name: row.name };
   }
 
   // The same material twice (e.g. typed twice) counts once, added up.

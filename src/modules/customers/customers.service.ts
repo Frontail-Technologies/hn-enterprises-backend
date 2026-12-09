@@ -559,14 +559,24 @@ export const customersService = {
       const section = normalizeFittingsSection({ ...((existing.fittingsAccessories as Record<string, unknown> | null) ?? {}) });
       const materials = { ...fittingMaterials(section) };
       const keyOf = (name: string) => name.replace(/\s+/g, "").toLowerCase();
-      for (const [name, raw] of Object.entries(input.fittingsAccessories ?? {})) {
+      const incoming = input.fittingsAccessories ?? {};
+      const storedKey = (name: string) => Object.keys(materials).find((key) => keyOf(key) === keyOf(name));
+      // GI elbows typed as M/F elbows (the drawing counting no M/F elbow of that size) count as typed.
+      const twinOf = (name: string) => {
+        const twin = name.replace(/GI\s*ELBOW/i, "M/F ELBOW");
+        return twin !== name && !Object.keys(incoming).some((key) => keyOf(key) === keyOf(twin)) ? storedKey(twin) : undefined;
+      };
+      for (const [name, raw] of Object.entries(incoming)) {
         const value = String(raw ?? "").trim();
         if (!name.trim() || !value || !Number.isFinite(Number(value))) continue;
-        const stored = Object.keys(materials).find((key) => keyOf(key) === keyOf(name));
-        const was = stored ? materials[stored] : "";
+        const stored = storedKey(name);
+        const twin = twinOf(name);
+        const was = [stored ? materials[stored] : "", twin ? materials[twin] : ""].filter(Boolean).join(" + ");
         if (was && !replace.has(`fittingsAccessories.${name}`)) continue;
-        if (was === value) continue;
+        if (stored && materials[stored] === value && !twin) continue;
         if (stored) delete materials[stored];
+        // Replacing: the drawing's count is the total, so the M/F part goes.
+        if (twin) delete materials[twin];
         materials[stored ?? name] = value;
         filled.push({ section: "fittingsAccessories", field: name, value, ...(was ? { was } : {}) });
       }

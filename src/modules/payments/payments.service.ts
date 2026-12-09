@@ -503,6 +503,9 @@ export const paymentsService = {
         ...patch,
         // "" = moved to General / office (no project); cleanObject drops "" so set it here.
         ...(input.projectId === "" ? { projectId: null } : {}),
+        // Expenses have no customer any more: an old one's customer link goes once its project is set,
+        // so it isn't still counted under that customer's project (projectPaymentCondition).
+        ...(input.projectId !== undefined ? { customerId: null, customerNameSnapshot: null } : {}),
         ...(isApprovalTransition ? { approvedBy: currentUser.id } : {}),
         updatedAt: new Date(),
       })
