@@ -248,8 +248,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     async ({ params, body, currentUser, set }) => {
       try {
         if (!currentUser) throw new Error("Authentication required");
-        const holder = body.holder === "supervisor" ? { kind: "supervisor" as const, supervisorId: body.supervisorId ?? "" } : { kind: "plumber" as const };
-        const result = await stockFromDrawing(params.id, body.items, body.confirm ?? false, currentUser, holder);
+        const result = await stockFromDrawing(params.id, body.items, body.confirm ?? false, currentUser, { plumberId: body.plumberId, supervisorId: body.supervisorId });
         return ok(result, body.confirm ? "Material entered in the stock sheet" : undefined);
       } catch (error) {
         set.status = statusFromError(error);
@@ -262,8 +261,8 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         items: t.Array(t.Object({ name: t.String({ minLength: 1, maxLength: 200 }), qty: t.Number({ minimum: 0, maximum: 100000 }), unit: t.String({ maxLength: 20 }) }), { maxItems: 200 }),
         // false: only show what would be entered.
         confirm: t.Optional(t.Boolean()),
-        // Whose consumption: the customer's plumber (default) or a supervisor.
-        holder: t.Optional(t.Union([t.Literal("plumber"), t.Literal("supervisor")])),
+        // The plumber who took it (default: the customer's plumber); a supervisor only by name.
+        plumberId: t.Optional(t.String({ maxLength: 40 })),
         supervisorId: t.Optional(t.String({ maxLength: 40 })),
       }),
       beforeHandle: lockGuard("customer", "edit"),

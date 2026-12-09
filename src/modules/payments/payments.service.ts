@@ -1,7 +1,7 @@
 import { alias } from "drizzle-orm/pg-core";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, sum } from "drizzle-orm";
 import { getDb } from "@db";
-import { customers, payments, paymentCategoryEnum, paymentStatusEnum, projectSites, users } from "@db/schema";
+import { customers, payments, paymentCategoryEnum, paymentStatusEnum, projects, projectSites, users } from "@db/schema";
 
 const supervisorUsers = alias(users, "supervisor_users");
 const createdByUsers = alias(users, "created_by_users");
@@ -10,7 +10,6 @@ import { activityService } from "@modules/activity/activity.service";
 import { expenseTitle } from "@modules/activity/activity.catalog";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 import {
-  assertCustomerAccess,
   assertPlumberAccess,
   accessibleProjectIds,
   assertProjectAccess,
@@ -69,29 +68,16 @@ async function assertIsSupervisor(userId: string) {
 }
 
 /**
- * Project boundary for supervisors: any project / customer / plumber they
+ * Project boundary for supervisors: any project / plumber they
  * attach to an expense must belong to a project they are an active member of.
  */
 async function assertSupervisorLinks(
   currentUser: AuthTokenPayload,
-  input: { projectId?: string | null; customerId?: string | null; plumberId?: string | null },
+  input: { projectId?: string | null; plumberId?: string | null },
 ) {
   if (!isProjectScoped(currentUser)) return;
-  if (input.customerId) await assertCustomerAccess(currentUser, input.customerId);
   if (input.projectId) await assertProjectAccess(currentUser, input.projectId);
   if (input.plumberId) await assertPlumberAccess(currentUser, input.plumberId);
-}
-
-async function customerNameOf(customerId: string): Promise<string | null> {
-  const [row] = await getDb().select({ name: customers.customerName }).from(customers).where(eq(customers.id, customerId)).limit(1);
-  return row?.name ?? null;
-}
-
-async function resolveProjectIdForCustomer(customerId: string): Promise<string | null> {
-  const db = getDb();
-  const [customer] = await db.select({ projectId: customers.projectId }).from(customers).where(eq(customers.id, customerId)).limit(1);
-  if (!customer) throw new Error("Selected customer was not found");
-  return customer.projectId ?? null;
 }
 
 function parseCsv(value?: string): string[] {
@@ -124,12 +110,11 @@ function buildListConditions(query: PaymentListQuery, currentUser?: AuthTokenPay
     query.siteId ? eq(payments.siteId, query.siteId) : undefined,
     query.plumberId ? eq(payments.plumberId, query.plumberId) : undefined,
     query.projectId ? projectPaymentCondition(query.projectId) : undefined,
-    // Customer-city scope via a subquery so both list() and summary() work
-    // without needing the customers join in their FROM clause.
+    // City scope: the expense's project is in that city (older expenses: their customer's city).
     query.city
-      ? inArray(
-          payments.customerId,
-          getDb().select({ id: customers.id }).from(customers).where(eq(customers.city, query.city)),
+      ? or(
+          inArray(payments.projectId, getDb().select({ id: projects.id }).from(projects).where(eq(projects.city, query.city))),
+          inArray(payments.customerId, getDb().select({ id: customers.id }).from(customers).where(eq(customers.city, query.city))),
         )
       : undefined,
     paidTo.length ? inArray(payments.paidTo, paidTo) : undefined,
@@ -384,11 +369,10 @@ export const paymentsService = {
       supervisorId = null;
     }
 
-    // Expenses select Customer, not Site/Project (R14/R16) - project is
-    // derived from the customer's own project rather than asked redundantly.
-    let projectId = input.customerId ? await resolveProjectIdForCustomer(input.customerId) : input.projectId || null;
-    // The mobile app has no project field: a supervisor's expense without a
-    // customer goes to their project when they are on exactly one.
+    // Expenses are not tied to a customer any more: a project, or General / office.
+    // (customerId from an older app is ignored.)
+    let projectId = input.projectId || null;
+    // No project picked: a supervisor's expense goes to their project when they are on exactly one.
     if (!projectId && currentUser.role === "supervisor") {
       const ids = await accessibleProjectIds(currentUser);
       if (ids?.length === 1) projectId = ids[0];
@@ -409,8 +393,6 @@ export const paymentsService = {
         plumberId: input.plumberId || null,
         paidTo: input.paidTo || null,
         address: input.address || null,
-        customerId: input.customerId || null,
-        customerNameSnapshot: input.customerId ? await customerNameOf(input.customerId) : null,
         projectId,
         amount: String(input.amount),
         paymentDate: new Date(input.paymentDate),
@@ -497,14 +479,13 @@ export const paymentsService = {
       supervisorId = input.supervisorId;
     }
 
-    const projectId = input.customerId ? await resolveProjectIdForCustomer(input.customerId) : input.projectId;
+    const projectId = input.projectId;
 
     const patch = cleanObject({
       category: input.category,
       plumberId: input.plumberId,
       paidTo: input.paidTo,
       address: input.address,
-      customerId: input.customerId,
       projectId,
       amount: input.amount != null ? String(input.amount) : undefined,
       paymentDate: input.paymentDate ? new Date(input.paymentDate) : undefined,
@@ -520,9 +501,8 @@ export const paymentsService = {
       .update(payments)
       .set({
         ...patch,
-        ...(input.customerId ? { customerNameSnapshot: await customerNameOf(input.customerId) } : {}),
-        // "" = moved to General / office (no project, no customer); cleanObject drops "" so set it here.
-        ...(input.projectId === "" && !input.customerId ? { projectId: null, customerId: null, customerNameSnapshot: null } : {}),
+        // "" = moved to General / office (no project); cleanObject drops "" so set it here.
+        ...(input.projectId === "" ? { projectId: null } : {}),
         ...(isApprovalTransition ? { approvedBy: currentUser.id } : {}),
         updatedAt: new Date(),
       })

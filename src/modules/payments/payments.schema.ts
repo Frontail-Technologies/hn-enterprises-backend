@@ -52,6 +52,7 @@ export const createPaymentBodySchema = t.Object({
   plumberId: t.Optional(t.String()),
   paidTo: t.Optional(t.String()),
   address: t.Optional(t.String()),
+  // Not used any more (expenses have no customer); still accepted from older apps and ignored.
   customerId: t.Optional(t.String()),
   projectId: t.Optional(t.String()),
   supervisorId: t.Optional(t.String()),

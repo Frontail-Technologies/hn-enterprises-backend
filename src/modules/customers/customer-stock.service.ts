@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { customers, materials, materialTransactions, users } from "@db/schema";
+import { customers, materials, materialTransactions, plumbers, users } from "@db/schema";
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { assertCustomerAccess } from "@modules/projects/project-access.service";
 import { materialsService } from "@modules/materials/materials.service";
@@ -11,10 +11,10 @@ import type { AuthTokenPayload } from "@types";
 export type DrawingStockItem = { name: string; qty: number; unit: string };
 
 /**
- * Whose consumption it is: the customer's plumber (their plumber balance), or a supervisor who
- * took the material from the store (what is entered under that supervisor).
+ * Who took the material from the store: a plumber (their plumber balance), the customer's own
+ * plumber unless another is picked. A supervisor only goes on the entry by name, as in the issue form.
  */
-export type DrawingStockHolder = { kind: "plumber" } | { kind: "supervisor"; supervisorId: string };
+export type DrawingStockHolder = { plumberId?: string; supervisorId?: string };
 
 export type DrawingStockRow = {
   name: string;
@@ -22,7 +22,7 @@ export type DrawingStockRow = {
   qty: number;
   /** The stock master item it was matched to (by name); null: not in the master. */
   materialId: string | null;
-  /** What the plumber / supervisor holds of it (issued - returned - consumed), not counting this drawing's earlier entry. */
+  /** What the plumber holds of it (issued - returned - consumed), not counting this drawing's earlier entry. */
   held: number;
   /** How much more has to be issued to the plumber for this ("kitna laana hai"). */
   short: number;
@@ -44,7 +44,7 @@ export async function stockFromDrawing(
   items: DrawingStockItem[],
   confirm: boolean,
   currentUser: AuthTokenPayload,
-  holder: DrawingStockHolder = { kind: "plumber" },
+  holder: DrawingStockHolder = {},
 ) {
   await assertCustomerAccess(currentUser, customerId);
   const db = getDb();
@@ -62,21 +62,19 @@ export async function stockFromDrawing(
     .where(eq(customers.id, customerId))
     .limit(1);
   if (!customer) throw new Error("Customer not found");
+  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const plumberId = holder.plumberId || customer.plumberId;
+  if (!plumberId) throw new Error("Pick the plumber who took the material (the customer has none assigned)");
+  if (!UUID.test(plumberId)) throw new Error("Plumber not found");
+  const [plumber] = await db.select({ id: plumbers.id, name: plumbers.name }).from(plumbers).where(eq(plumbers.id, plumberId)).limit(1);
+  if (!plumber) throw new Error("Plumber not found");
   let supervisor: { id: string; name: string } | null = null;
-  if (holder.kind === "supervisor") {
-    if (!/^[0-9a-f-]{36}$/i.test(holder.supervisorId)) throw new Error("Pick a supervisor");
-    const [row] = await db
-      .select({ id: users.id, name: users.name, role: users.role })
-      .from(users)
-      .where(eq(users.id, holder.supervisorId))
-      .limit(1);
-    if (!row || row.role !== "supervisor") throw new Error("Pick a supervisor");
-    supervisor = { id: row.id, name: row.name };
-  } else if (!customer.plumberId) {
-    throw new Error("Assign a plumber to this customer first, or enter the material under a supervisor");
+  if (holder.supervisorId) {
+    if (!UUID.test(holder.supervisorId)) throw new Error("Supervisor not found");
+    const [row] = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, holder.supervisorId)).limit(1);
+    if (!row) throw new Error("Supervisor not found");
+    supervisor = row;
   }
-  const holderName = supervisor ? supervisor.name : customer.plumberName;
-  const holderFilter = supervisor ? sql`supervisor_id = ${supervisor.id}::uuid` : sql`plumber_id = ${customer.plumberId}::uuid`;
 
   // The same material twice (e.g. typed twice) counts once, added up.
   const wanted = new Map<string, DrawingStockItem>();
@@ -115,9 +113,8 @@ export async function stockFromDrawing(
       ),
     );
   const earlierByMaterial = new Map<string, number>();
-  // Only an earlier entry under the same person is given back to what they hold.
-  const sameHolder = (row: (typeof earlier)[number]) => (supervisor ? row.supervisorId === supervisor.id : !!row.plumberId && row.plumberId === customer.plumberId);
-  for (const row of earlier) if (sameHolder(row)) earlierByMaterial.set(row.materialId, (earlierByMaterial.get(row.materialId) ?? 0) + Number(row.quantity));
+  // Only an earlier entry of the same plumber is given back to what they hold.
+  for (const row of earlier) if (row.plumberId === plumber.id) earlierByMaterial.set(row.materialId, (earlierByMaterial.get(row.materialId) ?? 0) + Number(row.quantity));
 
   const rows: DrawingStockRow[] = [];
   for (const [key, item] of wanted) {
@@ -133,7 +130,7 @@ export async function stockFromDrawing(
           WHEN 'adjustment' THEN quantity_delta
           ELSE 0 END), 0) AS held
         FROM material_transactions
-        WHERE ${holderFilter} AND material_id = ${material.id}::uuid
+        WHERE plumber_id = ${plumber.id}::uuid AND material_id = ${material.id}::uuid
       `);
       // Posting again first takes back what the earlier post consumed.
       held = round(Number(row?.held ?? 0) + (earlierByMaterial.get(material.id) ?? 0));
@@ -142,11 +139,10 @@ export async function stockFromDrawing(
   }
 
   const summary = {
-    holder: supervisor ? ("supervisor" as const) : ("plumber" as const),
-    holderName,
-    plumberId: customer.plumberId,
-    plumberName: customer.plumberName,
+    plumberId: plumber.id,
+    plumberName: plumber.name,
     supervisorId: supervisor?.id ?? null,
+    supervisorName: supervisor?.name ?? null,
     earlierEntries: earlier.length,
     rows,
   };
@@ -163,8 +159,7 @@ export async function stockFromDrawing(
         type: "consumption",
         quantity: row.qty,
         transactionDate: today,
-        // A supervisor's entry is theirs alone (not the plumber's balance).
-        plumberId: supervisor ? undefined : customer.plumberId!,
+        plumberId: plumber.id,
         supervisorId: supervisor?.id,
         customerId,
         projectId: customer.projectId ?? undefined,
@@ -172,7 +167,7 @@ export async function stockFromDrawing(
         referenceNo: reference,
         remarks: REMARK,
         allowShortage: "true",
-        shortageReason: supervisor ? "issue to the supervisor pending" : "issue to the plumber pending",
+        shortageReason: "issue to the plumber pending",
       },
       currentUser.id,
       currentUser,
@@ -184,7 +179,7 @@ export async function stockFromDrawing(
     action: "Material From Isometric Drawing",
     recordId: customerId,
     projectId: customer.projectId,
-    description: `Entered ${entered.length} material${entered.length === 1 ? "" : "s"} of ${customer.name ?? customer.bp ?? "a customer"}'s drawing as ${holderName ?? (supervisor ? "the supervisor" : "the plumber")}'s consumption${supervisor ? " (supervisor)" : ""}${earlier.length ? ` (replacing ${earlier.length} earlier entries)` : ""}`,
+    description: `Entered ${entered.length} material${entered.length === 1 ? "" : "s"} of ${customer.name ?? customer.bp ?? "a customer"}'s drawing as ${plumber.name}'s consumption${supervisor ? ` (supervisor ${supervisor.name})` : ""}${earlier.length ? ` (replacing ${earlier.length} earlier entries)` : ""}`,
   });
   return { ...summary, posted: entered.length };
 }
