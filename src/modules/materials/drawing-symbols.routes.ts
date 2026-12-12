@@ -85,7 +85,7 @@ export const drawingSymbolsRoutes = new Elysia({ prefix: "/drawing-symbols" })
           .select({ value: sql<number>`count(*)::int` })
           .from(materials)
           .where(sql`${materials.drawing}->>'symbol' = ${`upload:${params.id}`}`);
-        if (Number(used?.value ?? 0)) throw new Error(`${used.value} material${used.value === 1 ? "" : "s"} use this symbol; give them another symbol first`);
+        if (Number(used?.value ?? 0)) throw new Error(`${used.value} material${used.value === 1 ? " uses" : "s use"} this symbol; give them another symbol first`);
         const [row] = await getDb().delete(drawingSymbols).where(eq(drawingSymbols.id, params.id)).returning();
         if (!row) throw new Error("Symbol not found");
         await auditService.log({ userId: (currentUser as AuthTokenPayload).id, module: "Inventory", action: "Deleted Drawing Symbol", recordId: row.id, description: `Deleted drawing symbol "${row.name}"` });

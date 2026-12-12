@@ -1,5 +1,5 @@
 import { Elysia, t } from "elysia";
-import { asc } from "drizzle-orm";
+import { asc, isNull } from "drizzle-orm";
 import { getDb } from "@db";
 import { materials } from "@db/schema";
 import { stockFromDrawing } from "./customer-stock.service";
@@ -55,12 +55,14 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
   // The stock master's materials, for picking a customer's fittings & accessories.
   .get(
     "/fitting-materials",
-    async ({ set }) => {
+    async ({ query, set }) => {
       try {
         const rows = await getDb()
-          // With how each is drawn (isometric picker) and whether it is archived (pickers leave those out).
+          // With how each is drawn (isometric picker) and whether it is archived. Archived ones only
+          // when asked (the web app's drawing needs them for old drawings; the mobile pickers don't).
           .select({ id: materials.id, name: materials.name, unit: materials.unit, category: materials.category, drawing: materials.drawing, archivedAt: materials.archivedAt })
           .from(materials)
+          .where(query.includeArchived === "1" ? undefined : isNull(materials.archivedAt))
           .orderBy(asc(materials.category), asc(materials.name));
         return ok(rows);
       } catch (error) {
@@ -68,7 +70,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         return { success: false, message: errorMessage(error, "Unable to load the materials") };
       }
     },
-    { requireAuth: true },
+    { query: t.Object({ includeArchived: t.Optional(t.String()) }), requireAuth: true },
   )
   .get(
     "/columns",
