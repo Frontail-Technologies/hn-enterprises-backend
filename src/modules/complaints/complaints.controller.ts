@@ -86,9 +86,9 @@ export const complaintsController = {
     }
   },
 
-  async delete({ params, set }: { params: { id: string }; set: SetContext }) {
+  async delete({ params, set, userId }: { params: { id: string }; set: SetContext; userId: string | null }) {
     try {
-      await complaintsService.delete(params.id);
+      await complaintsService.delete(params.id, userId);
       return ok(null, "Complaint deleted");
     } catch (error) {
       set.status = statusFromError(error);

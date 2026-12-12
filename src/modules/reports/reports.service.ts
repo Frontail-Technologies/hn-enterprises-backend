@@ -4,6 +4,7 @@ import { customers, projects, reportBatches, users, type ProjectReportSettings }
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 const MAX_CUSTOMERS = 2000;
 
@@ -119,7 +120,11 @@ export const reportsService = {
 
   async deleteBatch(id: string, viewer: AuthTokenPayload) {
     const batch = await batchOrThrow(id, viewer);
-    await getDb().delete(reportBatches).where(eq(reportBatches.id, id));
+    await getDb().transaction(async (tx) => {
+      // Kept in the recycle bin so the delete can be undone.
+      await snapshotRecords(tx, "report_batch", [id], viewer.id);
+      await tx.delete(reportBatches).where(eq(reportBatches.id, id));
+    });
     await auditService.log({ userId: viewer.id, module: "Projects", action: "Deleted Report", recordId: id, projectId: batch.projectId, description: `Deleted "${batch.name}"` });
     return { id };
   },

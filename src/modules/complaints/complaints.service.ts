@@ -8,6 +8,7 @@ import { humanizeToken } from "@modules/activity/activity.catalog";
 import type { AuthTokenPayload } from "@types";
 import { buildPaginationMeta, cleanObject, parsePagination, toSearchPattern } from "@utils";
 import type { ComplaintListQuery, CreateComplaintBody, UpdateComplaintBody } from "./complaints.types";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 async function getComplaintOrThrow(id: string) {
   const db = getDb();
@@ -354,9 +355,13 @@ export const complaintsService = {
     return { sent: true, recipientCount, message: "Complaint notification sent" };
   },
 
-  async delete(id: string) {
+  async delete(id: string, userId: string | null = null) {
     const db = getDb();
     await getComplaintOrThrow(id);
-    await db.delete(complaints).where(eq(complaints.id, id));
+    await db.transaction(async (tx) => {
+      // Kept in the recycle bin so the delete can be undone.
+      if (userId) await snapshotRecords(tx, "complaint", [id], userId);
+      await tx.delete(complaints).where(eq(complaints.id, id));
+    });
   },
 };

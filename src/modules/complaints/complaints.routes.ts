@@ -35,7 +35,7 @@ export const complaintsRoutes = new Elysia({ prefix: "/complaints" })
   )
   .delete(
     "/:id",
-    ({ params, set }) => complaintsController.delete({ params, set }),
+    ({ params, currentUser, set }) => complaintsController.delete({ params, set, userId: currentUser?.id ?? null }),
     { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin"] },
   )
   .post(

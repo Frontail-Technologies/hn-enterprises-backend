@@ -4,6 +4,7 @@ import { projectDprs, projectPlans, projects, users, type ProjectDprManpower, ty
 import { accessibleProjectIds, assertProjectAccess, inProjects } from "@modules/projects/project-access.service";
 import { auditService, notificationService } from "@services";
 import type { AuthTokenPayload } from "@types";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 /**
  * Project-wise planning: each supervisor files one plan (morning) and one DPR
@@ -328,7 +329,11 @@ export async function updateProjectDprByAdmin(
 /** Admin delete of a plan or DPR (kept in the audit log). */
 export async function deleteProjectPlanning(kind: "plan" | "dpr", id: string, actorId: string) {
   const table = kind === "plan" ? projectPlans : projectDprs;
-  const [row] = await getDb().delete(table).where(eq(table.id, id)).returning({ projectId: table.projectId, date: table.date });
+  const [row] = await getDb().transaction(async (tx) => {
+    // Kept in the recycle bin so the delete can be undone.
+    await snapshotRecords(tx, kind === "plan" ? "project_plan" : "project_dpr", [id], actorId);
+    return tx.delete(table).where(eq(table.id, id)).returning({ projectId: table.projectId, date: table.date });
+  });
   if (!row) throw new Error(kind === "plan" ? "Plan not found" : "DPR not found");
   await auditService.log({
     userId: actorId,

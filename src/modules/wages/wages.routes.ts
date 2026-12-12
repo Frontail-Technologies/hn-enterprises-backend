@@ -16,6 +16,6 @@ export const wagesRoutes = new Elysia({ prefix: "/wages" })
   )
   .delete(
     "/:id",
-    ({ params, set }) => wagesController.delete({ params, set }),
+    ({ params, currentUser, set }) => wagesController.delete({ params, set, userId: currentUser?.id ?? null }),
     { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin"] },
   );

@@ -97,7 +97,15 @@ export async function restoreWith(tx: Executor, recordId: string): Promise<{ lab
       `);
       if (!record) throw new Error("This item is no longer in the recycle bin");
       if (record.entityType === "site_plan" || record.entityType === "dpr_record") return restoreSingleRow(tx, recordId, record);
-      if (isGenericEntityType(record.entityType)) return restoreGeneric(tx, recordId, { ...record, entityType: record.entityType });
+      if (isGenericEntityType(record.entityType)) {
+        const restored = await restoreGeneric(tx, recordId, { ...record, entityType: record.entityType });
+        // A bill payment back: the bill's received / released figures follow it again.
+        if (record.entityType === "bill_payment") {
+          const { afterBillPaymentRestored } = await import("@modules/bills/bills.service");
+          await afterBillPaymentRestored(tx, record.entityId);
+        }
+        return restored;
+      }
       if (record.entityType !== "customer") throw new Error("This kind of item cannot be restored yet");
 
       const [conflicts] = await tx.execute<{ sameId: boolean; sameNumber: boolean; project: boolean; site: boolean }>(sql`

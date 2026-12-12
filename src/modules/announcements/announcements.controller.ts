@@ -94,9 +94,9 @@ export const announcementsController = {
     }
   },
 
-  async delete({ params, set }: { params: { id: string }; set: SetContext }) {
+  async delete({ params, set, userId }: { params: { id: string }; set: SetContext; userId: string | null }) {
     try {
-      await announcementsService.delete(params.id);
+      await announcementsService.delete(params.id, userId);
       return ok(null, "Announcement deleted");
     } catch (error) {
       set.status = statusFromError(error);
@@ -104,9 +104,9 @@ export const announcementsController = {
     }
   },
 
-  async bulkDelete({ body, set }: { body: { ids: string[] }; set: SetContext }) {
+  async bulkDelete({ body, set, userId }: { body: { ids: string[] }; set: SetContext; userId: string | null }) {
     try {
-      const result = await announcementsService.bulkDelete(body.ids);
+      const result = await announcementsService.bulkDelete(body.ids, userId);
       return ok(result, `${result.count} announcement${result.count === 1 ? "" : "s"} deleted`);
     } catch (error) {
       set.status = statusFromError(error);

@@ -97,6 +97,21 @@ const SPECS = {
     tables: [],
     relink: [{ table: "material_transactions", column: "payment_id", where: sql`x.payment_id = m.id` }],
   },
+  // Smaller records: kept so a delete can be undone (and restored from the bin for 30 days).
+  complaint: { table: "complaints", label: sql`coalesce(nullif(m.title, ''), 'Complaint')`, tables: [], relink: [] },
+  bill_payment: {
+    table: "bill_payments",
+    label: sql`'Payment ' || m.amount::text || ' (' || coalesce(m.mode, '-') || ')'`,
+    tables: [],
+    relink: [],
+  },
+  wage: { table: "wage_records", label: sql`'Wages ' || m.month`, tables: [], relink: [] },
+  mdpe_line: { table: "mdpe_lines", label: sql`m.name`, tables: [{ table: "hdd_shots", where: sql`x.line_id = m.id` }], relink: [] },
+  hdd_shot: { table: "hdd_shots", label: sql`'HDD shot ' || m.shot_no`, tables: [], relink: [] },
+  report_batch: { table: "report_batches", label: sql`m.name`, tables: [], relink: [] },
+  announcement: { table: "announcements", label: sql`m.title`, tables: [], relink: [] },
+  project_plan: { table: "project_plans", label: sql`'Plan of ' || m.date::text`, tables: [], relink: [] },
+  project_dpr: { table: "project_dprs", label: sql`'DPR of ' || m.date::text`, tables: [], relink: [] },
 } satisfies Record<string, EntitySpec>;
 
 export type GenericEntityType = keyof typeof SPECS;
@@ -209,6 +224,15 @@ const TYPE_NAMES: Record<GenericEntityType, string> = {
   staff: "staff member",
   bill: "bill",
   payment: "expense",
+  complaint: "complaint",
+  bill_payment: "bill payment",
+  wage: "wage record",
+  mdpe_line: "MDPE line",
+  hdd_shot: "HDD shot",
+  report_batch: "report",
+  announcement: "announcement",
+  project_plan: "plan",
+  project_dpr: "DPR",
 };
 
 /**
@@ -258,8 +282,23 @@ function conflictChecks(type: GenericEntityType, label: string): { when: SQL; me
         { when: sql`NOT EXISTS (SELECT 1 FROM projects WHERE id = ${r("project_id")}::uuid)`, message: `The project of bill ${quoted} was deleted, so it cannot be restored` },
         { when: sql`EXISTS (SELECT 1 FROM bills WHERE normalized_bill_number = ${r("normalized_bill_number")} AND bill_type::text = COALESCE(${r("bill_type")}, 'standard'))`, message: `Another bill now has the number ${quoted}, so it cannot be restored` },
       ];
+    case "wage":
+      return [
+        {
+          when: sql`EXISTS (SELECT 1 FROM wage_records WHERE plumber_id = ${r("plumber_id")}::uuid AND month = ${r("month")})`,
+          message: `${quoted} of this plumber was entered again, so it cannot be restored`,
+        },
+      ];
     case "staff":
     case "payment":
+    case "complaint":
+    case "bill_payment":
+    case "mdpe_line":
+    case "hdd_shot":
+    case "report_batch":
+    case "announcement":
+    case "project_plan":
+    case "project_dpr":
       return [];
   }
 }

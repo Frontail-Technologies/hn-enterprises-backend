@@ -4,6 +4,7 @@ import { plumbers, wageRecords } from "@db/schema";
 import { inPlumbers } from "@modules/projects/project-access.service";
 import { buildPaginationMeta, cleanObject, parsePagination } from "@utils";
 import type { UpsertWageBody, WageListQuery } from "./wages.types";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 function withComputed<T extends { wageRate: string; daysWorked: string; pf: string; esic: string }>(record: T) {
   const wageRate = Number(record.wageRate);
@@ -125,9 +126,14 @@ export const wagesService = {
     return withComputed(record);
   },
 
-  async delete(id: string) {
+  async delete(id: string, userId: string | null = null) {
     const db = getDb();
-    const [deleted] = await db.delete(wageRecords).where(eq(wageRecords.id, id)).returning();
+    const deleted = await db.transaction(async (tx) => {
+      // Kept in the recycle bin so the delete can be undone.
+      if (userId) await snapshotRecords(tx, "wage", [id], userId);
+      const [row] = await tx.delete(wageRecords).where(eq(wageRecords.id, id)).returning();
+      return row;
+    });
     if (!deleted) throw new Error("Wage record not found");
   },
 };

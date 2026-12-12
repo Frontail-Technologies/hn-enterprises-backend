@@ -4,6 +4,7 @@ import { announcements, users } from "@db/schema";
 import { notificationService } from "@services";
 import { buildPaginationMeta, cleanObject, parsePagination } from "@utils";
 import type { AnnouncementListQuery, CreateAnnouncementBody, UpdateAnnouncementBody } from "./announcements.types";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 async function getAnnouncementOrThrow(id: string) {
   const db = getDb();
@@ -155,20 +156,27 @@ export const announcementsService = {
     };
   },
 
-  async delete(id: string) {
+  async delete(id: string, userId: string | null = null) {
     const db = getDb();
     await getAnnouncementOrThrow(id);
-    await db.delete(announcements).where(eq(announcements.id, id));
+    await db.transaction(async (tx) => {
+      // Kept in the recycle bin so the delete can be undone.
+      if (userId) await snapshotRecords(tx, "announcement", [id], userId);
+      await tx.delete(announcements).where(eq(announcements.id, id));
+    });
   },
 
-  async bulkDelete(ids: string[]) {
+  async bulkDelete(ids: string[], userId: string | null = null) {
     const db = getDb();
     const uniqueIds = Array.from(new Set(ids));
     const existing = await db.select({ id: announcements.id }).from(announcements).where(inArray(announcements.id, uniqueIds));
     if (!existing.length) return { count: 0 };
 
     const resolvedIds = existing.map((row) => row.id);
-    await db.delete(announcements).where(inArray(announcements.id, resolvedIds));
+    await db.transaction(async (tx) => {
+      if (userId) await snapshotRecords(tx, "announcement", resolvedIds, userId);
+      await tx.delete(announcements).where(inArray(announcements.id, resolvedIds));
+    });
     return { count: resolvedIds.length };
   },
 };

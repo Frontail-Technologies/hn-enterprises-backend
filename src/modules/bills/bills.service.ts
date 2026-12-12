@@ -110,12 +110,12 @@ function assertFits(amount: number, net: number, committed: number) {
 }
 
 /** Received = cleared payments only; the status follows it. */
-async function refreshReceived(tx: Tx, before: typeof bills.$inferSelect, userId: string) {
+async function refreshReceived(tx: Tx, before: typeof bills.$inferSelect, userId: string | null) {
   const [bill] = await tx
     .update(bills)
     .set({
       paidAmount: sql`(SELECT coalesce(sum(p.amount), 0) FROM bill_payments p WHERE p.bill_id = ${before.id}::uuid AND p.status = 'cleared')`,
-      updatedBy: userId,
+      ...(userId ? { updatedBy: userId } : {}),
       updatedAt: new Date(),
     })
     .where(eq(bills.id, before.id))
@@ -127,6 +127,26 @@ async function refreshReceived(tx: Tx, before: typeof bills.$inferSelect, userId
       ? "submitted"
       : bill.status;
   if (status !== bill.status) await tx.update(bills).set({ status }).where(eq(bills.id, bill.id));
+}
+
+/**
+ * After a deleted bill payment is put back from the recycle bin: a guarantee / hold release counts
+ * as released again, and received / status are worked out again.
+ */
+export async function afterBillPaymentRestored(tx: Pick<Tx, "execute">, paymentId: string) {
+  const db = tx as Tx;
+  const [payment] = await db.select().from(billPayments).where(eq(billPayments.id, paymentId)).limit(1);
+  if (!payment) return;
+  const kind = releaseKind(payment.remarks);
+  if (kind) {
+    const amount = Number(payment.amount);
+    await db
+      .update(bills)
+      .set(kind === "bg" ? { bgReleased: sql`${bills.bgReleased} + ${amount}` } : { holdReleased: sql`${bills.holdReleased} + ${amount}` })
+      .where(eq(bills.id, payment.billId));
+  }
+  const [bill] = await db.select().from(bills).where(eq(bills.id, payment.billId)).limit(1);
+  if (bill) await refreshReceived(db, bill, null);
 }
 
 /** A payment recorded by "release" of the bank guarantee or the held amount (its remarks start with this). */
@@ -532,6 +552,8 @@ export const billsService = {
       const [existing] = await tx.select().from(billPayments).where(ofBill).limit(1);
       if (!existing) throw new Error("Payment not found");
 
+      // Kept in the recycle bin so the delete can be undone (afterBillPaymentRestored).
+      await snapshotRecords(tx, "bill_payment", [paymentId], userId);
       await tx.delete(billPayments).where(ofBill);
       const kind = releaseKind(existing.remarks);
       if (kind) {

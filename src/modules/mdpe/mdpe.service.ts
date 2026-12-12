@@ -4,6 +4,7 @@ import { hddShots, mdpeLines, projects, users, type HddRod, type HddShotParams, 
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 export type LineInput = {
   name: string;
@@ -155,7 +156,11 @@ export const mdpeService = {
 
   async deleteLine(id: string, viewer: AuthTokenPayload) {
     const line = await lineOrThrow(id, viewer);
-    await getDb().delete(mdpeLines).where(eq(mdpeLines.id, id));
+    await getDb().transaction(async (tx) => {
+      // Kept (with its shots) in the recycle bin so the delete can be undone.
+      await snapshotRecords(tx, "mdpe_line", [id], viewer.id);
+      await tx.delete(mdpeLines).where(eq(mdpeLines.id, id));
+    });
     await auditService.log({ userId: viewer.id, module: "Projects", action: "Deleted MDPE Line", recordId: id, projectId: line.projectId, description: `Deleted MDPE line "${line.name}" and its HDD shots` });
     return { id };
   },
@@ -199,7 +204,10 @@ export const mdpeService = {
 
   async deleteShot(id: string, viewer: AuthTokenPayload) {
     const shot = await shotOrThrow(id, viewer);
-    await getDb().delete(hddShots).where(eq(hddShots.id, id));
+    await getDb().transaction(async (tx) => {
+      await snapshotRecords(tx, "hdd_shot", [id], viewer.id);
+      await tx.delete(hddShots).where(eq(hddShots.id, id));
+    });
     await auditService.log({ userId: viewer.id, module: "Projects", action: "Deleted HDD Shot", recordId: id, projectId: shot.projectId, description: `Deleted HDD shot ${shot.shotNo}` });
     return { id };
   },

@@ -35,9 +35,9 @@ export const wagesController = {
     }
   },
 
-  async delete({ params, set }: { params: { id: string }; set: SetContext }) {
+  async delete({ params, set, userId }: { params: { id: string }; set: SetContext; userId: string | null }) {
     try {
-      await wagesService.delete(params.id);
+      await wagesService.delete(params.id, userId);
       return ok(null, "Wage record deleted");
     } catch (error) {
       set.status = statusFromError(error);

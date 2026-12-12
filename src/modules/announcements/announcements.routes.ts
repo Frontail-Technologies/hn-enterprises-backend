@@ -16,7 +16,7 @@ export const announcementsRoutes = new Elysia({ prefix: "/announcements" })
   })
   .post(
     "/bulk/delete",
-    ({ body, set }) => announcementsController.bulkDelete({ body, set }),
+    ({ body, currentUser, set }) => announcementsController.bulkDelete({ body, set, userId: currentUser?.id ?? null }),
     { body: bulkDeleteByIdsBodySchema, requireRole: ["super_admin", "admin"] },
   )
   .post(
@@ -45,6 +45,6 @@ export const announcementsRoutes = new Elysia({ prefix: "/announcements" })
   )
   .delete(
     "/:id",
-    ({ params, set }) => announcementsController.delete({ params, set }),
+    ({ params, currentUser, set }) => announcementsController.delete({ params, set, userId: currentUser?.id ?? null }),
     { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin"] },
   );
