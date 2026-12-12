@@ -105,6 +105,7 @@ export const stationSchema = t.Object({
   label: short(120),
   mark: t.Optional(t.Union(STATION_MARKS.map((value) => t.Literal(value)))),
   markSize: short(20),
+  materialId: t.Optional(t.String({ maxLength: 40 })),
 });
 
 export const planSchema = t.Object({
