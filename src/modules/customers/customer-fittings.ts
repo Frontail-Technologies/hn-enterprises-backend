@@ -71,8 +71,12 @@ export const LEGACY_FITTING_NAMES: Record<string, string> = {
 export const FITTING_SECTION_KEYS = new Set(["fittingsOneAndHalfInchQuantity", "fittingsTwoInchQuantity", "extraGiAbove10Metres"]);
 
 type Section = Record<string, unknown>;
-// false / "false" (old apps wrote checkbox values into some fields) is no quantity.
-const text = (value: unknown) => (value === null || value === undefined || value === false || String(value).trim() === "false" ? "" : String(value).trim());
+// Old apps wrote checkbox values into some quantities: false / "false" is none, true / "true" is one.
+const text = (value: unknown) => {
+  if (value === null || value === undefined || value === false || String(value).trim() === "false") return "";
+  if (value === true || String(value).trim() === "true") return "1";
+  return String(value).trim();
+};
 const round = (value: number) => String(Math.round(value * 1000) / 1000);
 const nameKey = (name: string) => name.replace(/\s+/g, "").toLowerCase();
 

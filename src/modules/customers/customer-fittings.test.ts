@@ -45,3 +45,9 @@ describe("MDPE fittings list", () => {
     expect(mdpeQty({ saddle32To20Mm: "4" }, "Saddle 32x20")).toBe(4);
   });
 });
+
+describe("checkbox values from old apps", () => {
+  it("true is one, false is none", () => {
+    expect(fittingMaterials({ materials: { '1/2" M/F ELBOW': "true", '1/2" GI TEE': "false", "RCC GUARD": "2" } })).toEqual({ '1/2" M/F ELBOW': "1", "RCC GUARD": "2" });
+  });
+});
