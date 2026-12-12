@@ -1,4 +1,4 @@
-import { count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { materialTransactions, materials } from "@db/schema";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
@@ -6,6 +6,9 @@ import { auditService } from "@services";
 import { EntityInUseError } from "@utils";
 import { computeDeleteImpact } from "../deletion/deletion.service";
 import type { DbHandle, DeleteImpactConfig, DeleteImpactResult } from "../deletion/deletion.types";
+
+/** An entry still in effect: not an undo row, and not undone (an edit undoes the original too). As the inventory lists. */
+const LIVE = sql`((${materialTransactions.linkType} IS NULL OR ${materialTransactions.linkType} <> 'reversal') AND NOT EXISTS (SELECT 1 FROM material_transactions AS undo WHERE undo.related_transaction_id = ${materialTransactions.id} AND undo.link_type = 'reversal'))`;
 
 function countOf(db: DbHandle) {
   return db.select({ value: count() });
@@ -26,21 +29,28 @@ function buildMaterialDeleteImpactConfig(materialId: string): DeleteImpactConfig
     },
     dependencies: [
       {
+        // Entries still in effect (not deleted / replaced by an edit): these keep the material.
         key: "materialTransactions",
         label: "Material Transactions",
         action: "block",
-        count: async (db) =>
-          scalarCount(countOf(db).from(materialTransactions).where(eq(materialTransactions.materialId, materialId))),
+        count: async (db) => scalarCount(countOf(db).from(materialTransactions).where(and(eq(materialTransactions.materialId, materialId), LIVE))),
         preview: async (db) =>
           (
             await db
               .select({ id: materialTransactions.id, type: materialTransactions.type, quantity: materialTransactions.quantity })
               .from(materialTransactions)
-              .where(eq(materialTransactions.materialId, materialId))
+              .where(and(eq(materialTransactions.materialId, materialId), LIVE))
               .limit(5)
           ).map((row) => ({ id: row.id, label: `${row.type} - ${row.quantity}` })),
         blockReason: (n) =>
-          `${n} transaction${n === 1 ? "" : "s"} (purchase, PBG, issue, or consumption) reference this material. Ledger history is never deleted automatically.`,
+          `${n} entr${n === 1 ? "y" : "ies"} (purchase, PBG, issue, or consumption) still count for this material. Delete ${n === 1 ? "it" : "them"} first (they stay in its Transaction History until the material goes).`,
+      },
+      {
+        // Deleted / edited entries and their undo rows: history only; go with the material (and come back with it from the Recycle Bin).
+        key: "materialHistory",
+        label: "Deleted / edited entries (history)",
+        action: "delete",
+        count: async (db) => scalarCount(countOf(db).from(materialTransactions).where(and(eq(materialTransactions.materialId, materialId), sql`NOT ${LIVE}`))),
       },
     ],
   };
@@ -63,7 +73,11 @@ export const materialsDeletionService = {
         throw new EntityInUseError(`"${impact.entity.label}" cannot be deleted: ${impact.blockers.map((b) => b.reason).join(" ")}`);
       }
 
+      // The snapshot holds the material's entries too, so a restore brings its history back.
       await snapshotRecords(tx, "material", [materialId], userId);
+      // Only history is left (checked above): undo rows first, then what they point at.
+      await tx.update(materialTransactions).set({ relatedTransactionId: null }).where(eq(materialTransactions.materialId, materialId));
+      await tx.delete(materialTransactions).where(eq(materialTransactions.materialId, materialId));
       await tx.delete(materials).where(eq(materials.id, materialId));
       return { label: impact.entity.label, totalAffected: impact.totalAffected };
     });
