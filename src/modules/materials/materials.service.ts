@@ -148,6 +148,9 @@ export function computeStockStatus(balance: number, reorderLevel: number) {
   return balance <= 0 ? "out_of_stock" : balance <= reorderLevel ? "low_stock" : "active";
 }
 
+/** Plumber balance line booked to more than one project. */
+const SEVERAL = "__several__";
+
 /** How long a Delete / Edit of an inventory entry can be undone. */
 const UNDO_MINUTES = 2;
 
@@ -691,8 +694,13 @@ export const materialsService = {
 
     for (const row of rows) {
       if (!row.plumberId) continue;
-      const key = `${row.plumberId}:${row.materialId}:${row.source ?? "unspecified"}:${row.projectId ?? "none"}`;
-      const entry = grouped.get(key) ?? {
+      // One line per plumber + material + source: what the plumber holds, whichever project the
+      // issue or the use was booked to (issues are often central, use is always the customer's
+      // project). The project shows when it is one; several = none.
+      const key = `${row.plumberId}:${row.materialId}:${row.source ?? "unspecified"}`;
+      const existing = grouped.get(key);
+      if (existing && existing.projectId !== row.projectId) existing.projectId = SEVERAL;
+      const entry = existing ?? {
         plumberId: row.plumberId,
         materialId: row.materialId,
         source: row.source,
@@ -712,6 +720,8 @@ export const materialsService = {
 
     const balances = Array.from(grouped.values()).map((entry) => ({
       ...entry,
+      projectId: entry.projectId === SEVERAL ? null : entry.projectId,
+      several: entry.projectId === SEVERAL,
       balance: entry.issued - entry.consumed - entry.returned + entry.adjusted,
     }));
 
@@ -743,7 +753,7 @@ export const materialsService = {
     return balances.map((row) => ({
       ...row,
       plumberName: plumberNameById.get(row.plumberId) ?? "",
-      projectName: row.projectId ? (projectNameById.get(row.projectId) ?? "") : "",
+      projectName: row.several ? "Several projects" : row.projectId ? (projectNameById.get(row.projectId) ?? "") : "",
       materialName: materialNameById.get(row.materialId) ?? "",
     }));
   },

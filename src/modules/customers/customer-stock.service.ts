@@ -153,9 +153,13 @@ export async function stockFromDrawing(
   for (const row of earlier) await materialsService.reverseTransaction(row.id, "Isometric drawing posted again", currentUser.id);
   const today = new Date().toISOString().slice(0, 10);
   for (const row of entered) {
+    // Consumed from the plumber's stock of this material: the source it was issued from (purchase /
+    // PBG), the one they hold most of, so the plumber balance nets on one line.
+    const held = (await materialsService.plumberBalances({ plumberId: plumber.id, materialId: row.materialId! })).sort((a, b) => b.balance - a.balance)[0];
     await materialsService.createTransaction(
       {
         materialId: row.materialId!,
+        source: held?.source ?? undefined,
         type: "consumption",
         quantity: row.qty,
         transactionDate: today,
