@@ -104,6 +104,12 @@ export async function restoreWith(tx: Executor, recordId: string): Promise<{ lab
           const { afterBillPaymentRestored } = await import("@modules/bills/bills.service");
           await afterBillPaymentRestored(tx, record.entityId);
         }
+        // A user back: the sites they supervised show their name again (cleared on delete).
+        if (record.entityType === "user") {
+          await tx.execute(sql`
+            UPDATE project_sites s SET supervisor_name = u.name FROM users u
+            WHERE u.id = ${record.entityId}::uuid AND s.supervisor_id = u.id AND s.supervisor_name IS NULL`);
+        }
         return restored;
       }
       if (record.entityType !== "customer") throw new Error("This kind of item cannot be restored yet");

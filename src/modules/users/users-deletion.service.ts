@@ -20,6 +20,7 @@ import { EntityInUseError } from "@utils";
 import { computeDeleteImpact } from "../deletion/deletion.service";
 import type { DbHandle, DeleteImpactConfig, DeleteImpactResult } from "../deletion/deletion.types";
 import { forgetAuthUser } from "@plugins";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 function countOf(db: DbHandle) {
   return db.select({ value: count() });
@@ -193,6 +194,8 @@ export const usersDeletionService = {
         throw new EntityInUseError(`"${impact.entity.label}" cannot be deleted: ${impact.blockers.map((b) => b.reason).join(" ")}`);
       }
 
+      // Kept in the recycle bin first (with the links the delete clears) so it can be undone.
+      await snapshotRecords(tx, "user", [userId], currentUserId);
       await usersDeletionService.clearActiveSiteAssignments(tx, userId);
       await tx.delete(users).where(eq(users.id, userId));
       forgetAuthUser(userId);

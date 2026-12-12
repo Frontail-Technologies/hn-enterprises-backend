@@ -16,6 +16,7 @@ import { usersDeletionService } from "./users-deletion.service";
 import type { CreateUserBody, ResetPasswordBody, UpdateUserBody, UserListQuery } from "./users.types";
 import { forgetAuthUser } from "@plugins";
 import { auditService } from "@services";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_PATTERN = /^[a-z0-9._-]+$/;
@@ -311,6 +312,8 @@ export const usersService = {
 
     const resolvedIds = existing.map((row) => row.id);
     await db.transaction(async (tx) => {
+      // Kept in the recycle bin first (with the links the delete clears) so it can be undone.
+      await snapshotRecords(tx, "user", resolvedIds, currentUserId);
       // Same canonical per-user steps as usersDeletionService.execute() (safe-hard-delete brief §11) - bulk delete must never skip snapshot/FK/assignment handling.
       for (const id of resolvedIds) {
         const impact = await usersDeletionService.getDeleteImpactWithHandle(tx, id);

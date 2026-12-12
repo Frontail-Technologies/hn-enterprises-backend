@@ -112,6 +112,77 @@ const SPECS = {
   announcement: { table: "announcements", label: sql`m.title`, tables: [], relink: [] },
   project_plan: { table: "project_plans", label: sql`'Plan of ' || m.date::text`, tables: [], relink: [] },
   project_dpr: { table: "project_dprs", label: sql`'DPR of ' || m.date::text`, tables: [], relink: [] },
+  // A login account (supervisor / admin): its staff profile, project memberships and settings go
+  // with it; every record it made / was on only loses the link (SET NULL) and gets it back.
+  user: {
+    table: "users",
+    label: sql`m.name`,
+    tables: ["staff", "project_members", "user_column_preferences", "notifications"].map((table) => ({ table, where: sql.raw("x.user_id = m.id") })),
+    // (Settings / template / lock rows have no id to link back by: their "updated by" stays empty.)
+    relink: (
+      [
+        ["customer_documents", "uploaded_by"],
+        ["customer_lmc_pipe_records", "updated_by"],
+        ["customer_notes", "author_id"],
+        ["customers", "created_by"],
+        ["customers", "updated_by"],
+        ["import_batches", "created_by"],
+        ["import_batches", "confirmed_by"],
+        ["attendance", "user_id"],
+        ["attendance", "marked_by"],
+        ["dpr_records", "supervisor_id"],
+        ["dpr_records", "reviewed_by"],
+        ["project_dprs", "supervisor_id"],
+        ["project_plans", "supervisor_id"],
+        ["project_plans", "reviewed_by"],
+        ["site_plans", "supervisor_id"],
+        ["site_plans", "reviewed_by"],
+        ["bill_payments", "received_by"],
+        ["bills", "created_by"],
+        ["bills", "updated_by"],
+        ["material_transactions", "supervisor_id"],
+        ["material_transactions", "created_by"],
+        ["materials", "created_by"],
+        ["materials", "updated_by"],
+        ["payments", "supervisor_id"],
+        ["payments", "submitted_by"],
+        ["payments", "approved_by"],
+        ["wage_records", "created_by"],
+        ["wage_records", "updated_by"],
+        ["staff", "created_by"],
+        ["staff", "updated_by"],
+        ["audit_logs", "user_id"],
+        ["custom_field_definitions", "created_by"],
+        ["custom_field_definitions", "updated_by"],
+        ["holidays", "created_by"],
+        ["holidays", "updated_by"],
+        ["master_values", "created_by"],
+        ["master_values", "updated_by"],
+        ["announcements", "created_by"],
+        ["work_progress_updates", "supervisor_id"],
+        ["complaints", "created_by_admin_id"],
+        ["activity_events", "actor_id"],
+        ["activity_events", "on_behalf_of_user_id"],
+        ["project_members", "added_by"],
+        ["project_members", "removed_by"],
+        ["ai_scan_logs", "user_id"],
+        ["record_lock_pins", "used_by"],
+        ["record_lock_pins", "created_by"],
+        ["report_batches", "created_by"],
+        ["hdd_shots", "created_by"],
+        ["hdd_shots", "updated_by"],
+        ["mdpe_lines", "created_by"],
+        ["project_documents", "uploaded_by"],
+        ["project_sites", "supervisor_id"],
+        ["project_sites", "created_by"],
+        ["project_sites", "updated_by"],
+        ["projects", "created_by"],
+        ["projects", "updated_by"],
+        ["plumbers", "created_by"],
+        ["plumbers", "updated_by"]
+      ] as const
+    ).map(([table, column]) => ({ table, column, where: sql.raw(`x.${column} = m.id`) })),
+  },
 } satisfies Record<string, EntitySpec>;
 
 export type GenericEntityType = keyof typeof SPECS;
@@ -123,6 +194,17 @@ export const isGenericEntityType = (type: string): type is GenericEntityType => 
  * recycle bin, one bin item per row. Call inside the delete's transaction,
  * right before deleting.
  */
+/**
+ * jsonb_build_object over key/value pairs, in chunks joined with || (Postgres allows at most 100
+ * arguments a call; a user's links are about 60 pairs).
+ */
+function jsonObject(pairs: SQL[]) {
+  if (!pairs.length) return sql`'{}'::jsonb`;
+  const chunks: SQL[] = [];
+  for (let index = 0; index < pairs.length; index += 40) chunks.push(sql`jsonb_build_object(${sql.join(pairs.slice(index, index + 40), sql`, `)})`);
+  return sql.join(chunks, sql` || `);
+}
+
 export async function snapshotRecords(tx: Executor, entityType: GenericEntityType, ids: string[], userId: string) {
   if (!ids.length) return;
   const spec: EntitySpec = SPECS[entityType];
@@ -138,8 +220,8 @@ export async function snapshotRecords(tx: Executor, entityType: GenericEntityTyp
     SELECT ${entityType}, m.id, ${spec.label},
            jsonb_build_object(
              'row', to_jsonb(m),
-             'tables', jsonb_build_object(${tables.length ? sql.join(tables, sql`, `) : sql``}),
-             'relink', jsonb_build_object(${relink.length ? sql.join(relink, sql`, `) : sql``})
+             'tables', ${jsonObject(tables)},
+             'relink', ${jsonObject(relink)}
            ),
            ${userId}::uuid, now() + make_interval(days => ${RETENTION_DAYS})
     FROM ${sql.raw(spec.table)} m
@@ -233,6 +315,7 @@ const TYPE_NAMES: Record<GenericEntityType, string> = {
   announcement: "announcement",
   project_plan: "plan",
   project_dpr: "DPR",
+  user: "user",
 };
 
 /**
@@ -287,6 +370,13 @@ function conflictChecks(type: GenericEntityType, label: string): { when: SQL; me
         {
           when: sql`EXISTS (SELECT 1 FROM wage_records WHERE plumber_id = ${r("plumber_id")}::uuid AND month = ${r("month")})`,
           message: `${quoted} of this plumber was entered again, so it cannot be restored`,
+        },
+      ];
+    case "user":
+      return [
+        {
+          when: sql`EXISTS (SELECT 1 FROM users WHERE username = ${r("username")} OR email = ${r("email")} OR (${r("mobile")} IS NOT NULL AND mobile = ${r("mobile")}))`,
+          message: `Another user now has the username, email or mobile of ${quoted}, so it cannot be restored`,
         },
       ];
     case "staff":
