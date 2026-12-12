@@ -15,6 +15,9 @@ import type {
   UpdateBillPaymentBody,
 } from "./bills.types";
 
+/** ₹ amount for messages the user reads (₹1,15,000). */
+const rupees = (value: number) => `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
 type BillMoney = {
   totalAmount: string;
   tax: string;
@@ -103,7 +106,7 @@ async function committedAmount(tx: Tx, billId: string, exceptPaymentId?: string)
 function assertFits(amount: number, net: number, committed: number) {
   // Rounded to paise: 0.1 + 0.2 is slightly more than 0.3 in floating point.
   const remaining = round(net - committed);
-  if (amount > remaining) throw new Error(`Payment of ${amount} exceeds the remaining balance of ${remaining}`);
+  if (amount > remaining) throw new Error(`Payment of ${rupees(amount)} is more than the ${rupees(remaining)} still pending on this bill`);
 }
 
 /** Received = cleared payments only; the status follows it. */
@@ -177,11 +180,11 @@ function assertBillFigures(bill: {
   const gross = round(bill.totalAmount + bill.tax);
   const deductions = round(bill.tdsIncome + bill.tdsGst + bill.prs + bill.bankGuarantee + bill.holdAmount);
   if (deductions > gross) throw new Error(`TDS, PRS, bank guarantee and hold (${deductions}) can't be more than the bill with tax (${gross})`);
-  if ((bill.bgReleased ?? 0) > bill.bankGuarantee) throw new Error(`Bank guarantee can't be less than the ${bill.bgReleased} already released`);
-  if ((bill.holdReleased ?? 0) > bill.holdAmount) throw new Error(`Hold amount can't be less than the ${bill.holdReleased} already released`);
+  if ((bill.bgReleased ?? 0) > bill.bankGuarantee) throw new Error(`Bank guarantee can't be less than the ${rupees(bill.bgReleased ?? 0)} already released`);
+  if ((bill.holdReleased ?? 0) > bill.holdAmount) throw new Error(`Hold amount can't be less than the ${rupees(bill.holdReleased ?? 0)} already released`);
   // Received includes released BG / hold, which come back on top of the net amount.
   const payable = round(gross - deductions + (bill.bgReleased ?? 0) + (bill.holdReleased ?? 0));
-  if ((bill.received ?? 0) > payable) throw new Error(`${bill.received} is already received; the bill can't be less than that`);
+  if ((bill.received ?? 0) > payable) throw new Error(`${rupees(bill.received ?? 0)} is already received; the bill can't be less than that`);
   if (bill.billDate && bill.dueDate && bill.dueDate.getTime() < bill.billDate.getTime()) throw new Error("Due date can't be before the bill date");
 }
 
