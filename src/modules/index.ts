@@ -14,6 +14,7 @@ import { locksRoutes } from "./locks/locks.routes";
 import { masterImportRoutes } from "./master-import/master-import.routes";
 import { mastersRoutes } from "./masters/masters.routes";
 import { inventoryRoutes, materialsRoutes } from "./materials/materials.routes";
+import { drawingSymbolsRoutes } from "./materials/drawing-symbols.routes";
 import { notificationsRoutes, pushTokensRoutes } from "./notifications/notifications.routes";
 import { paymentsRoutes } from "./payments/payments.routes";
 import { planningRoutes } from "./planning/planning.routes";
@@ -49,6 +50,7 @@ export const apiModules = new Elysia()
   .use(plumbersRoutes)
   .use(billsRoutes)
   .use(materialsRoutes)
+  .use(drawingSymbolsRoutes)
   .use(inventoryRoutes)
   .use(paymentsRoutes)
   .use(wagesRoutes)

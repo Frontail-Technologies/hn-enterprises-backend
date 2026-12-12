@@ -151,6 +151,23 @@ export function computeStockStatus(balance: number, reorderLevel: number) {
 /** Plumber balance line booked to more than one project. */
 const SEVERAL = "__several__";
 
+/**
+ * A material renamed: the customers' fittings and MDPE lists (`<section>.materials`, name -> qty)
+ * move the qty to the new name. Names are compared without case and spaces, as everywhere.
+ */
+async function renameInCustomerLists(tx: Pick<ReturnType<typeof getDb>, "execute">, oldName: string, newName: string) {
+  const key = normalizeKey(oldName).replace(/\s+/g, "");
+  for (const column of ["fittings_accessories", "mdpe_fittings"]) {
+    await tx.execute(sql`
+      UPDATE customers c SET ${sql.raw(column)} = jsonb_set(c.${sql.raw(column)}, '{materials}', (
+        SELECT coalesce(jsonb_object_agg(CASE WHEN lower(regexp_replace(e.key, '\\s+', '', 'g')) = ${key} THEN ${newName} ELSE e.key END, e.value), '{}'::jsonb)
+        FROM jsonb_each(c.${sql.raw(column)}->'materials') e
+      ))
+      WHERE jsonb_typeof(c.${sql.raw(column)}->'materials') = 'object'
+        AND EXISTS (SELECT 1 FROM jsonb_object_keys(c.${sql.raw(column)}->'materials') k WHERE lower(regexp_replace(k, '\\s+', '', 'g')) = ${key})`);
+  }
+}
+
 /** How long a Delete / Edit of an inventory entry can be undone. */
 const UNDO_MINUTES = 2;
 
@@ -407,7 +424,7 @@ export const materialsService = {
   },
 
   async update(id: string, input: UpdateMaterialBody, userId: string) {
-    await getMaterialOrThrow(id);
+    const before = await getMaterialOrThrow(id);
     const db = getDb();
     if (input.name) {
       const [clash] = await db
@@ -426,18 +443,36 @@ export const materialsService = {
         input.reorderLevel != null ? String(input.reorderLevel) : undefined,
     });
 
-    const [material] = await db
-      .update(materials)
-      .set({
-        ...patch,
-        ...(input.name ? { normalizedName: normalizeKey(input.name) } : {}),
-        updatedBy: userId,
-        updatedAt: new Date(),
-      })
-      .where(eq(materials.id, id))
-      .returning();
+    const material = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(materials)
+        .set({
+          ...patch,
+          ...(input.name ? { normalizedName: normalizeKey(input.name) } : {}),
+          ...(input.drawing !== undefined ? { drawing: input.drawing } : {}),
+          updatedBy: userId,
+          updatedAt: new Date(),
+        })
+        .where(eq(materials.id, id))
+        .returning();
+      // Renamed: customers' fittings / MDPE lists keep materials by name, so they take the new name too.
+      if (row && input.name && normalizeKey(input.name) !== before.normalizedName) await renameInCustomerLists(tx, before.name, row.name);
+      return row;
+    });
 
     if (!material) throw new Error("Unable to update material");
+    return withStatus(material);
+  },
+
+  /** Archive (hidden from pickers, kept where used) or bring back. */
+  async setArchived(id: string, archived: boolean, userId: string) {
+    await getMaterialOrThrow(id);
+    const [material] = await getDb()
+      .update(materials)
+      .set({ archivedAt: archived ? new Date() : null, updatedBy: userId, updatedAt: new Date() })
+      .where(eq(materials.id, id))
+      .returning();
+    await auditService.log({ userId, module: "Inventory", action: archived ? "Archived Material" : "Unarchived Material", recordId: id, description: `${archived ? "Archived" : "Brought back"} material "${material.name}"` });
     return withStatus(material);
   },
 

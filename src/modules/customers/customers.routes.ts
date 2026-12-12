@@ -58,7 +58,8 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     async ({ set }) => {
       try {
         const rows = await getDb()
-          .select({ id: materials.id, name: materials.name, unit: materials.unit, category: materials.category })
+          // With how each is drawn (isometric picker) and whether it is archived (pickers leave those out).
+          .select({ id: materials.id, name: materials.name, unit: materials.unit, category: materials.category, drawing: materials.drawing, archivedAt: materials.archivedAt })
           .from(materials)
           .orderBy(asc(materials.category), asc(materials.name));
         return ok(rows);

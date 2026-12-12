@@ -237,6 +237,8 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "POST /materials/transactions/:id/undo": transaction,
   // Only puts back what this same user deleted a moment ago.
   "POST /recycle-bin/undo": open,
+  // Shared reference list (symbols for the isometric drawing).
+  "GET /drawing-symbols": open,
   "POST /materials/transactions/:id/correct": all(transaction, keepsProject, bodyLinks),
   "GET /materials/:id": open,
   "GET /materials/:id/overview": open,

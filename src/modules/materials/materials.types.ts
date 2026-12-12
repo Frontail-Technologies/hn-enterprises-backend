@@ -1,3 +1,4 @@
+import type { MaterialDrawing } from "@db/schema";
 import type {
   materialSourceEnum,
   materialTransactionLinkTypeEnum,
@@ -23,7 +24,7 @@ export type CreateMaterialBody = {
   reorderLevel?: number;
 };
 
-export type UpdateMaterialBody = Partial<CreateMaterialBody>;
+export type UpdateMaterialBody = Partial<CreateMaterialBody> & { drawing?: MaterialDrawing | null };
 
 export type MaterialTransactionListQuery = {
   page?: number | string;

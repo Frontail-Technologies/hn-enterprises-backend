@@ -148,6 +148,30 @@ export const materialsRoutes = new Elysia({ prefix: "/materials" })
       requireRole: ["super_admin", "admin"],
     },
   )
+  .post(
+    "/:id/archive",
+    async ({ params, currentUser, set }) => {
+      try {
+        return { success: true, message: "Material archived", data: await materialsService.setArchived(params.id, true, (currentUser as { id: string }).id) };
+      } catch (error) {
+        set.status = 400;
+        return { success: false, message: error instanceof Error ? error.message : "Unable to archive" };
+      }
+    },
+    { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin"] },
+  )
+  .post(
+    "/:id/unarchive",
+    async ({ params, currentUser, set }) => {
+      try {
+        return { success: true, message: "Material is back", data: await materialsService.setArchived(params.id, false, (currentUser as { id: string }).id) };
+      } catch (error) {
+        set.status = 400;
+        return { success: false, message: error instanceof Error ? error.message : "Unable to bring it back" };
+      }
+    },
+    { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin"] },
+  )
   .get(
     "/:id/delete-impact",
     ({ params, set }) => materialsController.deleteImpact({ params, set }),

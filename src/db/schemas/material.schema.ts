@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  boolean,
   index,
   jsonb,
   numeric,
@@ -34,6 +35,35 @@ export const materialTransactionLinkTypeEnum = pgEnum("material_transaction_link
   "correction",
 ]);
 
+/**
+ * How a material is drawn on the isometric sheet (docs/MATERIALS_AND_SYMBOLS_PLAN.md).
+ * symbol: "builtin:<kind>" (the app's vector symbols) or "upload:<drawing_symbols.id>".
+ * role: where it sits - on the pipe, or at a joint in place of the elbow / tee / straight joint.
+ * auto: what the drawing counts by itself (pipe metres, elbows and tees at bends, reducers where
+ * sizes meet, the meter's set): no picking.
+ */
+export type MaterialDrawing = {
+  symbol: string;
+  size?: string;
+  toSize?: string;
+  role: "onPipe" | "elbow" | "tee" | "straight";
+  group: string;
+  auto?: "giPipe" | "giElbow" | "giTee" | "reducerElbow" | "reducerTee" | "reducerSocket" | "meterAdapter" | "meterClamp" | "warningPlate";
+};
+
+/** Drawing symbols uploaded by admins (the built-in ones are in the app's code). */
+export const drawingSymbols = pgTable("drawing_symbols", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  fileUrl: text("file_url").notNull(),
+  turns: boolean("turns").notNull().default(false),
+  scale: numeric("scale", { precision: 4, scale: 2 }).notNull().default("1"),
+  tint: text("tint").notNull().default("asImage"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const materials = pgTable(
   "materials",
   {
@@ -44,6 +74,10 @@ export const materials = pgTable(
     unit: text("unit").notNull(),
     reorderLevel: numeric("reorder_level", { precision: 14, scale: 3 }).notNull().default("0"),
     currentBalance: numeric("current_balance", { precision: 14, scale: 3 }).notNull().default("0"),
+    /** Set: archived (used somewhere, so kept): hidden from pickers, still shown where used. */
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /** How it is drawn on the isometric sheet; null = not a drawing item. */
+    drawing: jsonb("drawing").$type<MaterialDrawing>(),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

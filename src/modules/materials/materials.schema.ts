@@ -21,7 +21,21 @@ export const createMaterialBodySchema = t.Object({
   reorderLevel: t.Optional(t.Number()),
 });
 
-export const updateMaterialBodySchema = t.Partial(createMaterialBodySchema);
+/** How the material is drawn on the isometric sheet (MaterialDrawing); null = not a drawing item. */
+const drawingSchema = t.Object({
+  symbol: t.String({ minLength: 1, maxLength: 80 }),
+  size: t.Optional(t.String({ maxLength: 10 })),
+  toSize: t.Optional(t.String({ maxLength: 10 })),
+  role: t.Union([t.Literal("onPipe"), t.Literal("elbow"), t.Literal("tee"), t.Literal("straight")]),
+  group: t.String({ minLength: 1, maxLength: 60 }),
+  auto: t.Optional(
+    t.Union(
+      ["giPipe", "giElbow", "giTee", "reducerElbow", "reducerTee", "reducerSocket", "meterAdapter", "meterClamp", "warningPlate"].map((value) => t.Literal(value)),
+    ),
+  ),
+});
+
+export const updateMaterialBodySchema = t.Composite([t.Partial(createMaterialBodySchema), t.Object({ drawing: t.Optional(t.Union([t.Null(), drawingSchema])) })]);
 
 export const materialTransactionListQuerySchema = t.Object({
   page: t.Optional(t.String()),

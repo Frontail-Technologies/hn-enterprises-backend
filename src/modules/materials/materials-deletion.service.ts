@@ -46,6 +46,24 @@ function buildMaterialDeleteImpactConfig(materialId: string): DeleteImpactConfig
           `${n} entr${n === 1 ? "y" : "ies"} (purchase, PBG, issue, or consumption) still count for this material. Delete ${n === 1 ? "it" : "them"} first (they stay in its Transaction History until the material goes).`,
       },
       {
+        // Customers who list it (fittings / MDPE, by name) or have it on their isometric drawing (by id).
+        key: "customerUse",
+        label: "Customers using it",
+        action: "block",
+        count: async (db) => {
+          const [material] = await db.select({ name: materials.name }).from(materials).where(eq(materials.id, materialId)).limit(1);
+          if (!material) return 0;
+          const key = material.name.toLowerCase().replace(/\s+/g, "");
+          const listed = (column: string) =>
+            sql`EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(c.${sql.raw(column)}->'materials') = 'object' THEN c.${sql.raw(column)}->'materials' ELSE '{}'::jsonb END) k WHERE lower(regexp_replace(k, '\\s+', '', 'g')) = ${key})`;
+          const [row] = await db.execute<{ value: number }>(sql`
+            SELECT count(*)::int AS value FROM customers c
+            WHERE ${listed("fittings_accessories")} OR ${listed("mdpe_fittings")} OR c.isometric_drawing::text LIKE ${`%"m:${materialId}"%`}`);
+          return Number(row?.value ?? 0);
+        },
+        blockReason: (n) => `${n} customer${n === 1 ? "" : "s"} use${n === 1 ? "s" : ""} it (fittings / MDPE list or isometric drawing). Archive it instead: it disappears from the pickers and stays right where it is used.`,
+      },
+      {
         // Deleted / edited entries and their undo rows: history only; go with the material (and come back with it from the Recycle Bin).
         key: "materialHistory",
         label: "Deleted / edited entries (history)",
