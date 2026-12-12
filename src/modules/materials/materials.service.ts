@@ -111,6 +111,11 @@ function buildTransactionListWhere(query: MaterialTransactionListQuery, scope: P
     projectFilterCondition(query.projectId),
     query.from ? gte(materialTransactions.transactionDate, new Date(query.from)) : undefined,
     query.to ? lte(materialTransactions.transactionDate, new Date(query.to)) : undefined,
+    // Live rows only (unless the history is asked for): not a reversal row, and not reversed
+    // (a correction reverses the original too). The balance is the same either way.
+    query.history === "1"
+      ? undefined
+      : sql`(${materialTransactions.linkType} IS NULL OR ${materialTransactions.linkType} <> 'reversal') AND NOT EXISTS (SELECT 1 FROM material_transactions AS undo WHERE undo.related_transaction_id = ${materialTransactions.id} AND undo.link_type = 'reversal')`,
   ].filter((condition): condition is NonNullable<typeof condition> => Boolean(condition));
 
   return conditions.length ? and(...conditions) : undefined;
@@ -363,7 +368,8 @@ export const materialsService = {
    */
   async listTransactionsForDetailTab(id: string, tab: string, query: MaterialTransactionListQuery, scope: ProjectScope = null) {
     const types = INVENTORY_DETAIL_TAB_TYPES[tab];
-    return materialsService.listTransactions({ ...query, materialId: id, types, type: undefined }, scope);
+    // The Transaction History tab is the full audit trail; the other tabs show live rows.
+    return materialsService.listTransactions({ ...query, materialId: id, types, type: undefined, history: tab === "transactions" ? "1" : query.history }, scope);
   },
 
   async create(input: CreateMaterialBody, userId: string) {

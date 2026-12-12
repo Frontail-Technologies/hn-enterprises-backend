@@ -39,6 +39,7 @@ export const materialTransactionListQuerySchema = t.Object({
   projectId: t.Optional(t.String()),
   from: t.Optional(t.String()),
   to: t.Optional(t.String()),
+  history: t.Optional(t.String()),
 });
 
 export const createMaterialTransactionBodySchema = t.Object({

@@ -38,6 +38,11 @@ export type MaterialTransactionListQuery = {
   projectId?: string;
   from?: string;
   to?: string;
+  /**
+   * "1": every row, with the audit trail (corrected / reversed originals and the reversal rows).
+   * Otherwise only the live rows: an edited entry shows once (its correction), a deleted one not at all.
+   */
+  history?: string;
 };
 
 export type CreateMaterialTransactionBody = {
