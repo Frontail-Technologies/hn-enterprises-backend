@@ -6,6 +6,9 @@ export { RETENTION_DAYS, snapshotRecords } from "./recycle-bin.generic";
 
 /** Rows deleted together with a customer (ON DELETE CASCADE), restored as-is. */
 const CUSTOMER_CHILD_TABLES = ["complaints", "customer_documents", "customer_lmc_pipe_records", "customer_notes", "work_progress_updates"] as const;
+/** How long after a delete the app offers Undo (later: the Recycle Bin, admins). */
+const UNDO_MINUTES = 2;
+
 /** Rows that only lose their link to the customer (ON DELETE SET NULL), re-linked on restore. */
 const CUSTOMER_LINKED_TABLES = ["activity_events", "material_transactions", "payments"] as const;
 /**
@@ -167,6 +170,25 @@ export const recycleBinService = {
   list: () => listWith(getDb()),
 
   restore: (recordId: string) => getDb().transaction((tx) => restoreWith(tx, recordId)),
+
+  /**
+   * The app's Undo right after a delete: put back what this user deleted in the last
+   * UNDO_MINUTES (by the deleted records' ids; several for a bulk delete), newest copy each.
+   */
+  async undoDelete(entityIds: string[], userId: string): Promise<{ count: number; labels: string[] }> {
+    if (!entityIds.length) return { count: 0, labels: [] };
+    return getDb().transaction(async (tx) => {
+      const rows = await tx.execute<{ id: string }>(sql`
+        SELECT DISTINCT ON (entity_id) id FROM deleted_records
+        WHERE entity_id IN (${idList(entityIds)}) AND deleted_by = ${userId}::uuid
+          AND deleted_at > now() - make_interval(mins => ${UNDO_MINUTES})
+        ORDER BY entity_id, deleted_at DESC`);
+      if (!rows.length) throw new Error("This delete can no longer be undone (find it in the Recycle Bin)");
+      const labels: string[] = [];
+      for (const row of rows) labels.push((await restoreWith(tx, row.id)).label);
+      return { count: rows.length, labels };
+    });
+  },
 
   /** Empty the whole bin for good. */
   async purgeAll(): Promise<{ count: number }> {

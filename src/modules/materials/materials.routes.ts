@@ -1,6 +1,7 @@
 import { Elysia, t } from "elysia";
 import { auth } from "@plugins";
 import { inventoryController, materialsController, materialsImportController } from "./materials.controller";
+import { materialsService } from "./materials.service";
 import {
   correctMaterialTransactionBodySchema,
   createMaterialBodySchema,
@@ -111,6 +112,18 @@ export const materialsRoutes = new Elysia({ prefix: "/materials" })
       body: reverseMaterialTransactionBodySchema,
       requireRole: ["super_admin", "admin"],
     },
+  )
+  .post(
+    "/transactions/:id/undo",
+    async ({ params, currentUser, set }) => {
+      try {
+        return { success: true, message: "Undone", data: await materialsService.undoChange(params.id, (currentUser as { id: string }).id) };
+      } catch (error) {
+        set.status = 400;
+        return { success: false, message: error instanceof Error ? error.message : "Unable to undo" };
+      }
+    },
+    { params: t.Object({ id: t.String() }), requireRole: ["super_admin", "admin"] },
   )
   .post(
     "/transactions/:id/correct",

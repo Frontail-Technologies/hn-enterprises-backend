@@ -23,6 +23,18 @@ async function run<T>(set: SetContext, fallback: string, action: () => Promise<T
 export const recycleBinRoutes = new Elysia({ prefix: "/recycle-bin" })
   .use(auth)
   .get("/", ({ set }) => run(set, "Unable to load the recycle bin", () => recycleBinService.list()), { requireRole: ADMINS })
+  // Undo of one's own delete, just after it (any signed-in user who may delete it).
+  .post(
+    "/undo",
+    ({ body, currentUser, set }) =>
+      run(set, "Unable to undo", async () => {
+        const userId = (currentUser as AuthTokenPayload).id;
+        const result = await recycleBinService.undoDelete(body.entityIds, userId);
+        await auditService.log({ userId, module: "Recycle Bin", action: "Undid Delete", description: `Undid deleting ${result.labels.map((label) => `"${label}"`).join(", ")}` });
+        return result;
+      }, "Undone"),
+    { body: t.Object({ entityIds: t.Array(t.String({ format: "uuid" }), { minItems: 1, maxItems: 500 }) }), requireAuth: true },
+  )
   .post(
     "/:id/restore",
     ({ params, currentUser, set }) =>

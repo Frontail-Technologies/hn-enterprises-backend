@@ -148,6 +148,9 @@ export function computeStockStatus(balance: number, reorderLevel: number) {
   return balance <= 0 ? "out_of_stock" : balance <= reorderLevel ? "low_stock" : "active";
 }
 
+/** How long a Delete / Edit of an inventory entry can be undone. */
+const UNDO_MINUTES = 2;
+
 function withStatus<T extends { currentBalance: string; reorderLevel: string }>(
   material: T,
 ) {
@@ -980,6 +983,38 @@ export const materialsService = {
 
       return reversal;
     }).catch(alreadyReversed);
+  },
+
+  /**
+   * Undo a Delete / Edit just done (the app's Undo button): removes the rows that reversed or
+   * corrected entry `id` and puts the stock back. Only the same user, within UNDO_MINUTES, and only
+   * while nothing else has been done to those rows.
+   */
+  async undoChange(id: string, userId: string) {
+    const db = getDb();
+    return db.transaction(async (tx) => {
+      const links = await tx.select().from(materialTransactions).where(eq(materialTransactions.relatedTransactionId, id));
+      if (!links.length) throw new Error("Nothing to undo for this entry");
+      const tooOld = Date.now() - UNDO_MINUTES * 60_000;
+      if (links.some((row) => row.createdBy !== userId || new Date(row.createdAt).getTime() < tooOld)) {
+        throw new Error("This change can no longer be undone");
+      }
+      const [later] = await tx
+        .select({ id: materialTransactions.id })
+        .from(materialTransactions)
+        .where(inArray(materialTransactions.relatedTransactionId, links.map((row) => row.id)))
+        .limit(1);
+      if (later) throw new Error("The entry was changed again since; undo that first");
+      for (const row of links) {
+        await tx
+          .update(materials)
+          .set({ currentBalance: sql`${materials.currentBalance} - ${Number(row.quantityDelta)}`, updatedAt: new Date() })
+          .where(eq(materials.id, row.materialId));
+      }
+      await tx.delete(materialTransactions).where(inArray(materialTransactions.id, links.map((row) => row.id)));
+      await auditService.log({ userId, module: "Inventory", action: "Undid Change", recordId: id, description: `Undid the delete / edit of an inventory entry` });
+      return { id, undone: links.length };
+    });
   },
 
   async correctTransaction(id: string, input: CorrectMaterialTransactionBody, userId: string) {

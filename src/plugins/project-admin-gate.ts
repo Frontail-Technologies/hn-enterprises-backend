@@ -234,6 +234,9 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "GET /materials/project-usage": open,
   "GET /materials/stock-balances": open,
   "POST /materials/transactions/:id/reverse": transaction,
+  "POST /materials/transactions/:id/undo": transaction,
+  // Only puts back what this same user deleted a moment ago.
+  "POST /recycle-bin/undo": open,
   "POST /materials/transactions/:id/correct": all(transaction, keepsProject, bodyLinks),
   "GET /materials/:id": open,
   "GET /materials/:id/overview": open,
