@@ -30,6 +30,13 @@ type ExpoPushMessage = {
   title: string;
   body: string;
   sound: "default";
+  /**
+   * "high" makes Android deliver at once, even when the phone is idle (Doze / battery saver);
+   * Expo's default ("normal") lets the phone hold it for minutes.
+   */
+  priority: "high";
+  /** The app's Android channel (HIGH importance: banner + sound). */
+  channelId: "default";
   data: {
     notificationId?: string;
     type?: string;
@@ -42,7 +49,17 @@ type ExpoPushResult = { success: boolean; error?: string };
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 
+/** Expo takes at most 100 messages per request. */
+const EXPO_BATCH = 100;
+
 async function sendExpoPush(messages: ExpoPushMessage[]): Promise<ExpoPushResult> {
+  const results: ExpoPushResult[] = [];
+  for (let index = 0; index < messages.length; index += EXPO_BATCH) results.push(await sendExpoBatch(messages.slice(index, index + EXPO_BATCH)));
+  const failed = results.filter((result) => !result.success);
+  return failed.length ? { success: false, error: failed.map((result) => result.error).join("; ") } : { success: true };
+}
+
+async function sendExpoBatch(messages: ExpoPushMessage[]): Promise<ExpoPushResult> {
   if (!messages.length) return { success: true };
 
   try {
@@ -142,6 +159,8 @@ export const notificationService = {
       title: input.title,
       body: input.message,
       sound: "default",
+      priority: "high",
+      channelId: "default",
       data: {
         notificationId: notificationIdByUser.get(row.userId),
         type: input.sourceType || undefined,
