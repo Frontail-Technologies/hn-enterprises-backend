@@ -76,6 +76,7 @@ function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
     landmarks: plan.landmarks.map((landmark) => ({ ...landmark, label: landmark.label.trim() })).filter((landmark) => landmark.label),
     bends: plan.bends?.length ? [...plan.bends].sort((a, b) => a.atMetres - b.atMetres) : undefined,
     stations: plan.stations?.length ? [...plan.stations].sort((a, b) => a.atMetres - b.atMetres) : undefined,
+    pipeSide: plan.pipeSide === "left" || plan.pipeSide === "right" ? plan.pipeSide : undefined,
     crossAtMetres: plan.crossAtMetres != null && Number.isFinite(plan.crossAtMetres) && plan.crossAtMetres > 0 ? plan.crossAtMetres : undefined,
   };
 }

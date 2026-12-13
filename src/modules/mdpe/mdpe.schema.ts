@@ -117,6 +117,7 @@ export const planSchema = t.Object({
     t.Array(t.Object({ id: t.String({ maxLength: 40 }), atMetres: t.Number({ minimum: 0, maximum: 100000 }), offsetMetres: t.Number({ minimum: -1000, maximum: 1000 }) }), { maxItems: 50 }),
   ),
   crossAtMetres: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
+  pipeSide: t.Optional(t.Union([t.Literal("left"), t.Literal("right")])),
 });
 
 export const sheetSchema = t.Object({
