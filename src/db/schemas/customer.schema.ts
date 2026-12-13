@@ -52,7 +52,7 @@ export type IsometricItem = "valve" | "regulator" | "meter" | "appliance" | "soc
 
 /** One line of the isometric drawing: a pipe run, or an item at the point the pipe has reached. */
 export type IsometricStep =
-  | { id: string; kind: "pipe"; dir: IsometricDirection; length: number; size: IsometricPipeSize }
+  | { id: string; kind: "pipe"; dir: IsometricDirection; length: number; size: IsometricPipeSize; drawn?: number; nipple?: "2" | "3" | "4" }
   | { id: string; kind: IsometricItem; label?: string; variant?: string }
   /** A branch (tee): the next steps start from the end of step `from` ("" = the start point). */
   | { id: string; kind: "branch"; from: string };

@@ -153,6 +153,9 @@ export const saveIsometricDrawingBodySchema = t.Object({
         dir: t.Union(["up", "down", "left", "right", "front", "back"].map((value) => t.Literal(value))),
         length: t.Number({ minimum: 0, maximum: 1000 }),
         size: t.Union(["1/2", "3/4", "1"].map((value) => t.Literal(value))),
+        // How long it is drawn (grid units, not to scale) and whether it is a GI nipple (inches).
+        drawn: t.Optional(t.Number({ minimum: 0, maximum: 100 })),
+        nipple: t.Optional(t.Union(["2", "3", "4"].map((value) => t.Literal(value)))),
       }),
       t.Object({
         id: t.String({ maxLength: 64 }),
