@@ -197,6 +197,9 @@ const HEADER_ALIASES: Record<string, FieldTarget> = {
   "4mtrabouvegc": "lmcPipelineWork.fourMetresAboveGc",
   "4mtrabovegc": "lmcPipelineWork.fourMetresAboveGc",
   tf12: "lmcPipelineWork.tfHalfInch",
+  // GC Work labels as on the client's GC report (TF 1", Malwa, Hard Rock (Cu M)).
+  malwa: "lmcPipelineWork.malua",
+  hardrockcum: "lmcPipelineWork.hardRock",
   tf1: "lmcPipelineWork.tfOneInch",
   commisningdate: "commissioningConversion.commissioningDate",
   reguletorpressure: "commissioningConversion.regulatorPressure",
