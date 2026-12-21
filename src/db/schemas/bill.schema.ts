@@ -20,7 +20,8 @@ export const billStatusEnum = pgEnum("bill_status", [
   "overdue",
 ]);
 
-export const billTypeEnum = pgEnum("bill_type", ["standard", "hn"]);
+/** standard: our bills; hn: HN Enterprises' own (royalty); client: bills raised to the client (RA bills). */
+export const billTypeEnum = pgEnum("bill_type", ["standard", "hn", "client"]);
 
 export const billPaymentStatusEnum = pgEnum("bill_payment_status", [
   "pending",

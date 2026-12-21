@@ -1,3 +1,4 @@
+import type { BillType } from "./bills.types";
 import { and, count, eq, getTableColumns, ilike, ne, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { billPayments, bills, projects } from "@db/schema";
@@ -208,7 +209,7 @@ function assertBillFigures(bill: {
   if (bill.billDate && bill.dueDate && bill.dueDate.getTime() < bill.billDate.getTime()) throw new Error("Due date can't be before the bill date");
 }
 
-async function assertBillNumberFree(tx: Pick<ReturnType<typeof getDb>, "select">, billNumber: string, billType: "standard" | "hn", exceptId?: string) {
+async function assertBillNumberFree(tx: Pick<ReturnType<typeof getDb>, "select">, billNumber: string, billType: BillType, exceptId?: string) {
   const [taken] = await tx
     .select({ id: bills.id })
     .from(bills)
@@ -217,7 +218,7 @@ async function assertBillNumberFree(tx: Pick<ReturnType<typeof getDb>, "select">
   if (taken) throw new Error(`Bill number ${billNumber} already exists`);
 }
 
-async function getBillOrThrow(id: string, billingType?: "standard" | "hn") {
+async function getBillOrThrow(id: string, billingType?: BillType) {
   const db = getDb();
   const bill = await db.query.bills.findFirst({
     where: and(eq(bills.id, id), billingType ? eq(bills.billType, billingType) : undefined),
@@ -282,7 +283,7 @@ export const billsService = {
     };
   },
 
-  async get(id: string, billingType: "standard" | "hn" = "standard") {
+  async get(id: string, billingType: BillType = "standard") {
     const bill = await getBillOrThrow(id, billingType);
     const [row] = await getDb().select({ displayStatus: BILL_STATUS_SQL }).from(bills).where(eq(bills.id, id));
     return { ...withPendingAmount(bill), displayStatus: row?.displayStatus ?? bill.status };
