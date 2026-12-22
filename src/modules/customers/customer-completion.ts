@@ -516,9 +516,8 @@ const STAT_CONDITION_SQL: Record<string, string> = {
   "valve-chamber-done": present(
     "progress_milestones->'valveChamber'->>'completedAt'",
   ),
-  "pre-commissioning-done": present(
-    "progress_milestones->'preCommissioning'->>'completedAt'",
-  ),
+  // Pre-commissioning: the meter is fixed (meter no + installation date on the Meter tab), or marked done.
+  "pre-commissioning-done": `${present("progress_milestones->'preCommissioning'->>'completedAt'")} OR (${present("commissioning_conversion->>'meterNo'")} AND ${present("commissioning_conversion->>'installationDate'")})`,
   "pole-marker-done": present(
     "progress_milestones->'poleMarker'->>'completedAt'",
   ),
@@ -555,7 +554,7 @@ const STAT_DATE_SQL: Record<string, string> = {
   commissioning: "commissioning_conversion->>'commissioningDate'",
   "valve-chamber-done": "progress_milestones->'valveChamber'->>'completedAt'",
   "pre-commissioning-done":
-    "progress_milestones->'preCommissioning'->>'completedAt'",
+    "COALESCE(NULLIF(progress_milestones->'preCommissioning'->>'completedAt', ''), NULLIF(commissioning_conversion->>'installationDate', ''))",
   "pole-marker-done": "progress_milestones->'poleMarker'->>'completedAt'",
   "route-marker-done": "progress_milestones->'routeMarker'->>'completedAt'",
   "connection-done": "progress_milestones->'connection'->>'completedAt'",
