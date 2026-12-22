@@ -178,11 +178,11 @@ type CustomerViewer = Pick<AuthTokenPayload, "id" | "role"> | null | undefined;
 
 /**
  * Furthest stage a customer has reached, in work order, for colour-coding
- * lists: billed > converted > commissioned > gc > gi > survey > not_started.
+ * lists: converted > commissioned > gc > gi > survey > not_started. (No "billed" stage: bills are no
+ * longer marked on the customer.)
  */
-export const CUSTOMER_STAGES = ["billed", "converted", "commissioned", "gc", "gi", "survey"] as const;
+export const CUSTOMER_STAGES = ["converted", "commissioned", "gc", "gi", "survey"] as const;
 const STAGE_CONDITION_KEYS: Record<(typeof CUSTOMER_STAGES)[number], string[]> = {
-  billed: ["conversion-bill-done"],
   converted: ["conversion-done"],
   commissioned: ["commissioning"],
   gc: ["gc-done", "laying-done"],
