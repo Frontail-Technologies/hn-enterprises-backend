@@ -125,20 +125,34 @@ function shotValues(input: Partial<ShotInput>) {
   };
 }
 
+/** Station marks that show on the network map (and count on the client's marker sheet). */
+const MAP_MARKS = new Set(["valve", "stoneMarker", "poleMarker", "chamber600", "chamber1000"]);
+
 export const mdpeService = {
   async listLines(projectId: string, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
     const lines = await getDb().select().from(mdpeLines).where(eq(mdpeLines.projectId, projectId)).orderBy(desc(mdpeLines.createdAt));
     const shots = await getDb()
-      .select({ lineId: hddShots.lineId, shotNo: hddShots.shotNo, rods: hddShots.rods, rodLengthMetres: hddShots.rodLengthMetres, entryLat: hddShots.entryLat, entryLng: hddShots.entryLng, exitLat: hddShots.exitLat, exitLng: hddShots.exitLng })
+      .select({ id: hddShots.id, lineId: hddShots.lineId, shotNo: hddShots.shotNo, pipeSize: hddShots.pipeSize, rods: hddShots.rods, rodLengthMetres: hddShots.rodLengthMetres, entryLat: hddShots.entryLat, entryLng: hddShots.entryLng, exitLat: hddShots.exitLat, exitLng: hddShots.exitLng, plan: hddShots.plan })
       .from(hddShots)
       .where(eq(hddShots.projectId, projectId));
     return lines.map((line) => {
       const own = shots.filter((shot) => shot.lineId === line.id);
       const drilled = own.reduce((acc, shot) => acc + shot.rods.length * Number(shot.rodLengthMetres), 0);
-      // For the network map: each shot's entry / exit pit GPS (when typed).
+      // For the network map: each shot's entry / exit pit GPS (when typed), its length and the marks of
+      // its AS GRAPH stations (valves, markers, chambers) with their distance from the entry pit.
       const pits = own
-        .map((shot) => ({ shotNo: shot.shotNo, entry: gps(shot.entryLat, shot.entryLng), exit: gps(shot.exitLat, shot.exitLng) }))
+        .map((shot) => ({
+          shotId: shot.id,
+          shotNo: shot.shotNo,
+          pipeSize: shot.pipeSize,
+          entry: gps(shot.entryLat, shot.entryLng),
+          exit: gps(shot.exitLat, shot.exitLng),
+          lengthMetres: Math.round(shot.rods.length * Number(shot.rodLengthMetres) * 100) / 100,
+          marks: ((shot.plan as { stations?: { mark?: string; markSize?: string; atMetres?: number }[] } | null)?.stations ?? [])
+            .filter((station) => station.mark && MAP_MARKS.has(station.mark))
+            .map((station) => ({ mark: station.mark as string, size: station.markSize?.trim() ?? "", atMetres: Number(station.atMetres) || 0 })),
+        }))
         .filter((shot) => shot.entry || shot.exit);
       return { ...line, shotCount: own.length, drilledMetres: Math.round(drilled * 100) / 100, pits };
     });
