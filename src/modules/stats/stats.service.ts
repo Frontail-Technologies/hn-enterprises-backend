@@ -49,7 +49,6 @@ const STAT_ORDER: SupervisorStatId[] = [
   "gi-done",
   "jmr-done",
   "gc-done",
-  "site-expenses-done",
   "laying",
   "flushing-testing",
   "valve-chamber",
