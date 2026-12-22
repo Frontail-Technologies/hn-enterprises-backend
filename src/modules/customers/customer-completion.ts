@@ -477,11 +477,26 @@ const TESTING_TERMINAL_SQL = "('testing_completed', 'not_required')";
 const PURGING_TERMINAL_SQL = "('purging_completed', 'not_required')";
 const UNRESOLVED_COMPLAINT_SQL = "('open', 'in_progress')";
 
+/** A JSON text value that is a number above 0 (blank, "0" and text count as not filled). */
+function positive(expr: string): string {
+  return `(CASE WHEN ${expr} ~ '^\\s*[0-9]*\\.?[0-9]+\\s*$' THEN (${expr})::numeric ELSE 0 END) > 0`;
+}
+
+/** GI is done once its pipe is measured (any GI pipe size filled), or it was marked / approved done. */
+const GI_PIPE_FILLED_SQL = ["totalGiPipeHalfInch", "giPipeThreeQuarterInch", "giPipeOneInch", "giPipeOneAndHalfInch", "giPipeTwoInch"]
+  .map((key) => positive(`gi_measurements->>'${key}'`))
+  .join(" OR ");
+/** GC is done once the 20 mm service is laid (4 MTR under / above GC filled), or it was marked done. */
+const GC_SERVICE_LAID_SQL = `${positive("lmc_pipeline_work->>'fourMetresUnderGc'")} OR ${positive("lmc_pipeline_work->>'fourMetresAboveGc'")}`;
+/** The GC date: purging (else testing, else laying) date of the connection's pipe. */
+const GC_PIPE_DATE_SQL =
+  "(SELECT to_char(MAX(COALESCE(purging_date, testing_date, laying_date)), 'YYYY-MM-DD') FROM customer_lmc_pipe_records WHERE customer_id = customers.id)";
+
 const STAT_CONDITION_SQL: Record<string, string> = {
   "survey-done": `${present("survey->>'surveyDate'")} AND ${present("survey->>'workableStatus'")}`,
-  "gi-done": `${present("gi_measurements->'completion'->>'completedAt'")} OR billing_completion->>'giBillDone' = 'true'`,
+  "gi-done": `${present("gi_measurements->'completion'->>'completedAt'")} OR billing_completion->>'giBillDone' = 'true' OR ${GI_PIPE_FILLED_SQL}`,
   "conversion-done": `${present("commissioning_conversion->>'conversionDate'")} OR billing_completion->>'conversionBillDone' = 'true'`,
-  "gc-done": `${present("progress_milestones->'gc'->>'completedAt'")} OR billing_completion->>'gcBillDone' = 'true'`,
+  "gc-done": `${present("progress_milestones->'gc'->>'completedAt'")} OR billing_completion->>'gcBillDone' = 'true' OR ${GC_SERVICE_LAID_SQL}`,
   commissioning: present("commissioning_conversion->>'commissioningDate'"),
   "jmr-done": "billing_completion->>'jmrDone' = 'true'",
   "gi-bill-done": "billing_completion->>'giBillDone' = 'true'",
@@ -532,8 +547,10 @@ export function customerStatCondition(statKey: string): SQL | undefined {
 
 const STAT_DATE_SQL: Record<string, string> = {
   "survey-done": "survey->>'surveyDate'",
-  "gi-done": "gi_measurements->'completion'->>'completedAt'",
-  "gc-done": "progress_milestones->'gc'->>'completedAt'",
+  // GI testing date, else when it was marked done, else the meter installation date.
+  "gi-done":
+    "COALESCE(NULLIF(gi_measurements->>'giTestingDate', ''), NULLIF(gi_measurements->'completion'->>'completedAt', ''), NULLIF(commissioning_conversion->>'installationDate', ''))",
+  "gc-done": `COALESCE(NULLIF(progress_milestones->'gc'->>'completedAt', ''), ${GC_PIPE_DATE_SQL})`,
   "conversion-done": "commissioning_conversion->>'conversionDate'",
   commissioning: "commissioning_conversion->>'commissioningDate'",
   "valve-chamber-done": "progress_milestones->'valveChamber'->>'completedAt'",
