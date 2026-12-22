@@ -6,6 +6,7 @@ import {
   bills,
   clientRaBills,
   clientSorItems,
+  customers,
   hddShots,
   mdpeLines,
   projectMarkers,
@@ -87,6 +88,59 @@ export const clientBillingService = {
       .values({ key: COMPANY_KEY, value, updatedBy: viewer.id })
       .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedBy: viewer.id, updatedAt: new Date() } });
     return value as CompanyDetails;
+  },
+
+  // ---- GI & Laying (INDIVIDUAL SUMMARY SHEET): one row per customer whose GI is measured ----
+  async giSummary(projectId: string, viewer: AuthTokenPayload, from?: string, to?: string) {
+    await assertProjectAccess(viewer, projectId);
+    const rows = await getDb()
+      .select({
+        id: customers.id,
+        reportNo: customers.giReportNumber,
+        trNo: customers.trBpNumber,
+        name: customers.customerName,
+        locality: customers.fullAddress,
+        gi: customers.giMeasurements,
+        valves: customers.valvesRegulators,
+        meter: customers.commissioningConversion,
+      })
+      .from(customers)
+      .where(eq(customers.projectId, projectId))
+      .orderBy(asc(customers.giReportNumber), asc(customers.customerName));
+    const num = (value: unknown) => {
+      if (value === true || value === "true" || value === "Yes" || value === "yes") return 1;
+      const parsed = Number(String(value ?? "").replace(/,/g, "").trim());
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    return rows
+      .map((row) => {
+        const gi = (row.gi ?? {}) as Record<string, unknown>;
+        const valves = (row.valves ?? {}) as Record<string, unknown>;
+        const meter = (row.meter ?? {}) as Record<string, unknown>;
+        return {
+          id: row.id,
+          reportNo: row.reportNo ?? "",
+          trNo: row.trNo,
+          name: row.name,
+          locality: row.locality ?? "",
+          meterNo: text(meter.meterNo),
+          installationDate: text(meter.installationDate).slice(0, 10),
+          giHalf: num(gi.totalGiPipeHalfInch),
+          giThreeQuarter: num(gi.giPipeThreeQuarterInch),
+          giOne: num(gi.giPipeOneInch),
+          isolationHalf: num(valves.isolationValveHalfInch),
+          isolationThreeQuarter: num(valves.isolationValveThreeQuarterInch),
+          isolationOne: num(valves.isolationValveOneInch),
+          applianceHalf: num(valves.applianceValveHalfInch),
+          reg6to100: num(valves.regulator6BarTo100Mbar),
+          reg6to21: num(valves.regulator6BarTo21Mbar),
+          reg100to21: num(valves.regulator100MbarTo21Mbar),
+          warningPlate: num(valves.warningPlate),
+        };
+      })
+      .filter((row) => row.giHalf > 0 || row.giThreeQuarter > 0 || row.giOne > 0)
+      .filter((row) => (!from || (row.installationDate && row.installationDate >= from)) && (!to || (row.installationDate && row.installationDate <= to)));
   },
 
   // ---- Markers ----
