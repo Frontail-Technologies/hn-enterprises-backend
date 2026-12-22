@@ -139,6 +139,19 @@ export const planSchema = t.Object({
   pipeSide: t.Optional(t.Union([t.Literal("left"), t.Literal("right")])),
 });
 
+const quantity = t.Optional(t.Number({ minimum: 0, maximum: 1_000_000 }));
+/** The shot's row on the client's LAYING / COMMISSIONING sheets. */
+export const layingSchema = t.Object({
+  reportNo: t.Optional(t.String({ maxLength: 60 })),
+  openCutMetres: quantity,
+  coupler: quantity,
+  tee: quantity,
+  saddle: quantity,
+  endcap: quantity,
+  pcc: quantity,
+  commissioningDate: t.Optional(t.String({ maxLength: 30 })),
+});
+
 export const sheetSchema = t.Object({
   format: t.Optional(t.Union([t.Literal("pbg"), t.Literal("bore_plan")])),
   graphLabel: t.Optional(t.Union([t.Literal("ot"), t.Literal("job")])),
@@ -169,6 +182,7 @@ export const shotBodySchema = t.Object({
   params: t.Optional(paramsSchema),
   plan: t.Optional(planSchema),
   sheet: t.Optional(sheetSchema),
+  laying: t.Optional(layingSchema),
 });
 
 export const shotPatchSchema = t.Partial(shotBodySchema);

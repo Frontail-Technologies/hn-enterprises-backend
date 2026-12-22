@@ -51,6 +51,28 @@ export type ProjectReportSettings = {
   templates?: Record<string, string>;
 };
 
+/** The contract details the client's RA bill shows (LOA / RO, client PAN / GST) and its rates. */
+export type ProjectContract = {
+  loaNo?: string;
+  loaDate?: string;
+  roNo?: string;
+  roDate?: string;
+  natureOfWork?: string;
+  workLocation?: string;
+  clientAddress?: string;
+  clientPan?: string;
+  clientGstin?: string;
+  /** Total contract value including GST (MOP). */
+  contractValueInclGst?: number;
+  invoicePrefix?: string;
+  billKind?: "pe" | "lmc";
+  /** Each of CGST and SGST, % (default 9). */
+  gstPercent?: number;
+  incomeTaxTdsPercent?: number;
+  gstTdsPercent?: number;
+  retentionPercent?: number;
+};
+
 export const projects = pgTable(
   "projects",
   {
@@ -75,6 +97,7 @@ export const projects = pgTable(
     importedSource: jsonb("imported_source").$type<Record<string, unknown>>(),
     /** Report paperwork for this project: logos, RO, standard test values, chosen templates (modules/reports). */
     reportSettings: jsonb("report_settings").$type<ProjectReportSettings>(),
+    contract: jsonb("contract").$type<ProjectContract>(),
     /** Admin lock: nobody edits the project unless they open it with the lock's PIN (record_locks). */
     lockedAt: timestamp("locked_at", { withTimezone: true }),
     lockedByName: text("locked_by_name"),

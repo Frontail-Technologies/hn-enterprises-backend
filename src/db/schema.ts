@@ -27,3 +27,4 @@ export * from "./schemas/ai-scan-log.schema";
 export * from "./schemas/record-lock.schema";
 export * from "./schemas/report-batch.schema";
 export * from "./schemas/mdpe.schema";
+export * from "./schemas/client-billing.schema";

@@ -1,4 +1,4 @@
-import type { projectDocumentStatusEnum, projectStatusEnum, siteStatusEnum } from "@db/schema";
+import type { ProjectContract, projectDocumentStatusEnum, projectStatusEnum, siteStatusEnum } from "@db/schema";
 
 export type ProjectStatus = (typeof projectStatusEnum.enumValues)[number];
 export type SiteStatus = (typeof siteStatusEnum.enumValues)[number];
@@ -27,6 +27,7 @@ export type CreateProjectBody = {
   status?: ProjectStatus;
   contractValue?: number;
   projectManager?: string;
+  contract?: ProjectContract;
 };
 
 export type UpdateProjectBody = Partial<CreateProjectBody>;

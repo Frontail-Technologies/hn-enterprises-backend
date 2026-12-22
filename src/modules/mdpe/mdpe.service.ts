@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "@db";
-import { hddShots, mdpeLines, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
+import { hddShots, mdpeLines, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type HddShotLaying, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
@@ -35,6 +35,7 @@ export type ShotInput = {
   params?: HddShotParams;
   plan?: HddShotPlan;
   sheet?: HddShotSheet;
+  laying?: HddShotLaying;
 };
 
 const trimmed = (value: string | undefined) => (value === undefined ? undefined : value.trim() || null);
@@ -120,6 +121,7 @@ function shotValues(input: Partial<ShotInput>) {
     ...(input.params !== undefined ? { params: input.params } : {}),
     ...(input.plan !== undefined ? { plan: cleanPlan(input.plan) } : {}),
     ...(input.sheet !== undefined ? { sheet: input.sheet } : {}),
+    ...(input.laying !== undefined ? { laying: input.laying } : {}),
   };
 }
 

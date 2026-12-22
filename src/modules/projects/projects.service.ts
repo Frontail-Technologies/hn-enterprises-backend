@@ -144,6 +144,7 @@ export const projectsService = {
         status: input.status ?? "active",
         contractValue: input.contractValue?.toString(),
         projectManager: input.projectManager || null,
+        contract: input.contract ?? null,
         createdBy: userId,
         updatedBy: userId,
       })
@@ -182,6 +183,7 @@ export const projectsService = {
       status: input.status,
       contractValue: input.contractValue?.toString(),
       projectManager: input.projectManager,
+      contract: input.contract,
     });
 
     const [project] = await db

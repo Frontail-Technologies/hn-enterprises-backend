@@ -1,0 +1,376 @@
+import { and, asc, desc, eq, lt, max } from "drizzle-orm";
+import { getDb } from "@db";
+import {
+  appSettings,
+  billPayments,
+  bills,
+  clientRaBills,
+  clientSorItems,
+  hddShots,
+  mdpeLines,
+  projectMarkers,
+  projects,
+  projectSivs,
+  type MarkerCounts,
+  type RaBillOverrides,
+  type SorBreakup,
+} from "@db/schema";
+import { normalizeKey } from "@modules/master-import/master-import.mapper";
+import { assertProjectAccess } from "@modules/projects/project-access.service";
+import { auditService } from "@services";
+import type { AuthTokenPayload } from "@types";
+
+const COMPANY_KEY = "company";
+
+export type MarkerInput = {
+  date?: string;
+  location: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  counts?: MarkerCounts;
+  pcc?: number | null;
+  remarks?: string;
+};
+export type SivInput = { date?: string; sivNo: string; quantities?: Record<string, number>; remarks?: string };
+export type SorItemInput = {
+  code: string;
+  title: string;
+  description?: string;
+  unit?: string;
+  sorQty?: number | null;
+  roQty?: number | null;
+  rate?: number | null;
+  breakups?: SorBreakup[];
+};
+export type RaBillInput = {
+  sequence?: number;
+  raNo: string;
+  periodFrom: string;
+  periodTo: string;
+  invoiceNo?: string;
+  invoiceDate?: string;
+  overrides?: RaBillOverrides;
+};
+export type CompanyDetails = { name?: string; address?: string; pan?: string; gstin?: string; signatory?: string };
+
+const blank = (value: string | undefined) => (value === undefined ? undefined : value.trim() || null);
+const num = (value: number | null | undefined) => (value === undefined ? undefined : value === null ? null : String(value));
+/** Only whole numbers above 0 are kept in counts / quantities. */
+const positive = (record: Record<string, number> | undefined) =>
+  record === undefined ? undefined : Object.fromEntries(Object.entries(record).filter(([, value]) => Number.isFinite(value) && value > 0));
+
+async function owned<T extends { projectId: string }>(row: T | undefined, viewer: AuthTokenPayload, what: string) {
+  if (!row) throw new Error(`${what} not found`);
+  await assertProjectAccess(viewer, row.projectId);
+  return row;
+}
+
+async function billOrThrow(id: string, viewer: AuthTokenPayload) {
+  const [bill] = await getDb().select().from(clientRaBills).where(eq(clientRaBills.id, id)).limit(1);
+  return owned(bill, viewer, "RA bill");
+}
+
+function assertDraft(bill: { status: string }) {
+  if (bill.status !== "draft") throw new Error("This RA bill is submitted. Reopen it to change it.");
+}
+
+export const clientBillingService = {
+  // ---- Company details (contractor) on every bill ----
+  async company(): Promise<CompanyDetails> {
+    const [row] = await getDb().select().from(appSettings).where(eq(appSettings.key, COMPANY_KEY)).limit(1);
+    return (row?.value as CompanyDetails | undefined) ?? {};
+  },
+  async saveCompany(input: CompanyDetails, viewer: AuthTokenPayload) {
+    const value = Object.fromEntries(Object.entries(input).map(([key, item]) => [key, (item ?? "").trim()]));
+    await getDb()
+      .insert(appSettings)
+      .values({ key: COMPANY_KEY, value, updatedBy: viewer.id })
+      .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedBy: viewer.id, updatedAt: new Date() } });
+    return value as CompanyDetails;
+  },
+
+  // ---- Markers ----
+  async listMarkers(projectId: string, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    return getDb().select().from(projectMarkers).where(eq(projectMarkers.projectId, projectId)).orderBy(asc(projectMarkers.date), asc(projectMarkers.createdAt));
+  },
+  async createMarker(projectId: string, input: MarkerInput, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    const [row] = await getDb()
+      .insert(projectMarkers)
+      .values({
+        projectId,
+        date: blank(input.date) ?? null,
+        location: input.location.trim(),
+        latitude: num(input.latitude) ?? null,
+        longitude: num(input.longitude) ?? null,
+        counts: positive(input.counts) ?? {},
+        pcc: num(input.pcc) ?? null,
+        remarks: blank(input.remarks) ?? null,
+        createdBy: viewer.id,
+      })
+      .returning();
+    return row;
+  },
+  async updateMarker(id: string, input: Partial<MarkerInput>, viewer: AuthTokenPayload) {
+    const [current] = await getDb().select().from(projectMarkers).where(eq(projectMarkers.id, id)).limit(1);
+    await owned(current, viewer, "Marker");
+    const [row] = await getDb()
+      .update(projectMarkers)
+      .set({
+        ...(input.date !== undefined ? { date: blank(input.date) } : {}),
+        ...(input.location !== undefined ? { location: input.location.trim() } : {}),
+        ...(input.latitude !== undefined ? { latitude: num(input.latitude) } : {}),
+        ...(input.longitude !== undefined ? { longitude: num(input.longitude) } : {}),
+        ...(input.counts !== undefined ? { counts: positive(input.counts) } : {}),
+        ...(input.pcc !== undefined ? { pcc: num(input.pcc) } : {}),
+        ...(input.remarks !== undefined ? { remarks: blank(input.remarks) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(projectMarkers.id, id))
+      .returning();
+    return row;
+  },
+  async deleteMarker(id: string, viewer: AuthTokenPayload) {
+    const [current] = await getDb().select().from(projectMarkers).where(eq(projectMarkers.id, id)).limit(1);
+    await owned(current, viewer, "Marker");
+    await getDb().delete(projectMarkers).where(eq(projectMarkers.id, id));
+    return { id };
+  },
+
+  // ---- SIVs ----
+  async listSivs(projectId: string, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    return getDb().select().from(projectSivs).where(eq(projectSivs.projectId, projectId)).orderBy(asc(projectSivs.date), asc(projectSivs.createdAt));
+  },
+  async createSiv(projectId: string, input: SivInput, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    const [row] = await getDb()
+      .insert(projectSivs)
+      .values({ projectId, date: blank(input.date) ?? null, sivNo: input.sivNo.trim(), quantities: positive(input.quantities) ?? {}, remarks: blank(input.remarks) ?? null, createdBy: viewer.id })
+      .returning();
+    return row;
+  },
+  async updateSiv(id: string, input: Partial<SivInput>, viewer: AuthTokenPayload) {
+    const [current] = await getDb().select().from(projectSivs).where(eq(projectSivs.id, id)).limit(1);
+    await owned(current, viewer, "SIV");
+    const [row] = await getDb()
+      .update(projectSivs)
+      .set({
+        ...(input.date !== undefined ? { date: blank(input.date) } : {}),
+        ...(input.sivNo !== undefined ? { sivNo: input.sivNo.trim() } : {}),
+        ...(input.quantities !== undefined ? { quantities: positive(input.quantities) } : {}),
+        ...(input.remarks !== undefined ? { remarks: blank(input.remarks) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(projectSivs.id, id))
+      .returning();
+    return row;
+  },
+  async deleteSiv(id: string, viewer: AuthTokenPayload) {
+    const [current] = await getDb().select().from(projectSivs).where(eq(projectSivs.id, id)).limit(1);
+    await owned(current, viewer, "SIV");
+    await getDb().delete(projectSivs).where(eq(projectSivs.id, id));
+    return { id };
+  },
+
+  // ---- Schedule of rates ----
+  async sor(projectId: string, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    return getDb().select().from(clientSorItems).where(eq(clientSorItems.projectId, projectId)).orderBy(asc(clientSorItems.sortOrder));
+  },
+  /** Replaces the whole schedule (the editor's save, or an import of the last Excel bill). */
+  async saveSor(projectId: string, items: SorItemInput[], viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    await getDb().transaction(async (tx) => {
+      await tx.delete(clientSorItems).where(eq(clientSorItems.projectId, projectId));
+      if (items.length)
+        await tx.insert(clientSorItems).values(
+          items.map((item, index) => ({
+            projectId,
+            sortOrder: index,
+            code: item.code.trim(),
+            title: item.title.trim(),
+            description: blank(item.description) ?? null,
+            unit: blank(item.unit) ?? null,
+            sorQty: num(item.sorQty) ?? null,
+            roQty: num(item.roQty) ?? null,
+            rate: num(item.rate) ?? null,
+            breakups: item.breakups ?? [],
+          })),
+        );
+    });
+    await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Saved SOR", recordId: projectId, projectId, description: `Schedule of rates saved (${items.length} items)` });
+    return this.sor(projectId, viewer);
+  },
+
+  // ---- RA bills ----
+  async listBills(projectId: string, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    return getDb().select().from(clientRaBills).where(eq(clientRaBills.projectId, projectId)).orderBy(desc(clientRaBills.sequence));
+  },
+  async createBill(projectId: string, input: RaBillInput, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    const [{ last } = { last: 0 }] = await getDb().select({ last: max(clientRaBills.sequence) }).from(clientRaBills).where(eq(clientRaBills.projectId, projectId));
+    const sequence = input.sequence ?? (last ?? 0) + 1;
+    const [row] = await getDb()
+      .insert(clientRaBills)
+      .values({
+        projectId,
+        sequence,
+        raNo: input.raNo.trim(),
+        periodFrom: input.periodFrom,
+        periodTo: input.periodTo,
+        invoiceNo: blank(input.invoiceNo) ?? null,
+        invoiceDate: blank(input.invoiceDate) ?? null,
+        overrides: input.overrides ?? {},
+        createdBy: viewer.id,
+      })
+      .returning();
+    await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Created RA bill", recordId: row?.id, projectId, description: `RA bill ${input.raNo}` });
+    return row;
+  },
+  async updateBill(id: string, input: Partial<RaBillInput>, viewer: AuthTokenPayload) {
+    const bill = await billOrThrow(id, viewer);
+    assertDraft(bill);
+    const [row] = await getDb()
+      .update(clientRaBills)
+      .set({
+        ...(input.sequence !== undefined ? { sequence: input.sequence } : {}),
+        ...(input.raNo !== undefined ? { raNo: input.raNo.trim() } : {}),
+        ...(input.periodFrom !== undefined ? { periodFrom: input.periodFrom } : {}),
+        ...(input.periodTo !== undefined ? { periodTo: input.periodTo } : {}),
+        ...(input.invoiceNo !== undefined ? { invoiceNo: blank(input.invoiceNo) } : {}),
+        ...(input.invoiceDate !== undefined ? { invoiceDate: blank(input.invoiceDate) } : {}),
+        ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(clientRaBills.id, id))
+      .returning();
+    return row;
+  },
+  async deleteBill(id: string, viewer: AuthTokenPayload) {
+    const bill = await billOrThrow(id, viewer);
+    assertDraft(bill);
+    await getDb().transaction(async (tx) => {
+      // A reopened bill already has its ledger row: it goes too, unless payments were entered on it.
+      if (bill.ledgerBillId) {
+        const [payment] = await tx.select({ id: billPayments.id }).from(billPayments).where(eq(billPayments.billId, bill.ledgerBillId)).limit(1);
+        if (payment) throw new Error("Payments are entered on this bill in Client Billing; delete them first");
+      }
+      await tx.delete(clientRaBills).where(eq(clientRaBills.id, id));
+      if (bill.ledgerBillId) await tx.delete(bills).where(eq(bills.id, bill.ledgerBillId));
+    });
+    return { id };
+  },
+
+  /**
+   * Everything a bill is worked out from: the bill, its project (contract), company, schedule of rates,
+   * the previous submitted bill (its frozen lines = this bill's "previous"), the project's HDD shots
+   * (with their line and laying row), markers and SIVs. The tabs are built from these in the browser.
+   */
+  async billData(id: string, viewer: AuthTokenPayload) {
+    const bill = await billOrThrow(id, viewer);
+    const db = getDb();
+    const [project] = await db.select().from(projects).where(eq(projects.id, bill.projectId)).limit(1);
+    const [previous] = await db
+      .select()
+      .from(clientRaBills)
+      .where(and(eq(clientRaBills.projectId, bill.projectId), eq(clientRaBills.status, "submitted"), lt(clientRaBills.sequence, bill.sequence)))
+      .orderBy(desc(clientRaBills.sequence))
+      .limit(1);
+    const shots = await db
+      .select({
+        id: hddShots.id,
+        lineId: hddShots.lineId,
+        lineName: mdpeLines.name,
+        lineLocation: mdpeLines.location,
+        lineArea: mdpeLines.area,
+        linePipeSize: mdpeLines.pipeSize,
+        shotNo: hddShots.shotNo,
+        date: hddShots.date,
+        pipeSize: hddShots.pipeSize,
+        rodLengthMetres: hddShots.rodLengthMetres,
+        rods: hddShots.rods,
+        params: hddShots.params,
+        laying: hddShots.laying,
+      })
+      .from(hddShots)
+      .innerJoin(mdpeLines, eq(mdpeLines.id, hddShots.lineId))
+      .where(eq(hddShots.projectId, bill.projectId))
+      .orderBy(asc(hddShots.date), asc(hddShots.shotNo));
+    const [sor, markers, sivs, company] = await Promise.all([
+      db.select().from(clientSorItems).where(eq(clientSorItems.projectId, bill.projectId)).orderBy(asc(clientSorItems.sortOrder)),
+      db.select().from(projectMarkers).where(eq(projectMarkers.projectId, bill.projectId)).orderBy(asc(projectMarkers.date)),
+      db.select().from(projectSivs).where(eq(projectSivs.projectId, bill.projectId)).orderBy(asc(projectSivs.date)),
+      this.company(),
+    ]);
+    return { bill, project, company, previous: previous ?? null, sor, shots, markers, sivs };
+  },
+
+  /** Freezes the bill (its tabs and cumulative lines) and puts it in the Client Billing ledger. */
+  async submitBill(id: string, input: { snapshot: Record<string, unknown>; totals: { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number } }, viewer: AuthTokenPayload) {
+    const bill = await billOrThrow(id, viewer);
+    assertDraft(bill);
+    const db = getDb();
+    const billNumber = bill.invoiceNo?.trim() || bill.raNo;
+    const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
+    return db.transaction(async (tx) => {
+      const ledger = {
+        projectId: bill.projectId,
+        billNumber,
+        normalizedBillNumber: normalizeKey(billNumber),
+        billType: "client" as const,
+        billDate: bill.invoiceDate ? new Date(bill.invoiceDate) : new Date(),
+        totalAmount: money(input.totals.totalInclGst),
+        tax: money(input.totals.gst),
+        status: "submitted" as const,
+        remarks: `${bill.raNo} (${bill.periodFrom} to ${bill.periodTo})`,
+        updatedBy: viewer.id,
+        updatedAt: new Date(),
+      };
+      let ledgerBillId = bill.ledgerBillId;
+      if (ledgerBillId) {
+        await tx.update(bills).set(ledger).where(eq(bills.id, ledgerBillId));
+      } else {
+        const [clash] = await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, ledger.normalizedBillNumber))).limit(1);
+        if (clash) throw new Error(`Client bill ${billNumber} already exists in Client Billing`);
+        const [created] = await tx.insert(bills).values({ ...ledger, createdBy: viewer.id }).returning({ id: bills.id });
+        ledgerBillId = created?.id ?? null;
+      }
+      const [row] = await tx
+        .update(clientRaBills)
+        .set({
+          status: "submitted",
+          snapshot: input.snapshot,
+          totalExclGst: money(input.totals.totalExclGst),
+          gst: money(input.totals.gst),
+          totalInclGst: money(input.totals.totalInclGst),
+          netPayable: money(input.totals.netPayable),
+          ledgerBillId,
+          submittedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(clientRaBills.id, id))
+        .returning();
+      await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Submitted RA bill", recordId: id, projectId: bill.projectId, description: `RA bill ${bill.raNo} submitted (${money(input.totals.totalInclGst)} incl. GST)` });
+      return row;
+    });
+  },
+
+  /** Opens a submitted bill again (only the latest one, so later bills' "previous" stays right). */
+  async reopenBill(id: string, viewer: AuthTokenPayload) {
+    const bill = await billOrThrow(id, viewer);
+    if (bill.status !== "submitted") throw new Error("This RA bill is not submitted");
+    const [later] = await getDb()
+      .select({ raNo: clientRaBills.raNo })
+      .from(clientRaBills)
+      .where(and(eq(clientRaBills.projectId, bill.projectId), eq(clientRaBills.status, "submitted")))
+      .orderBy(desc(clientRaBills.sequence))
+      .limit(1);
+    if (later && later.raNo !== bill.raNo) throw new Error(`Reopen ${later.raNo} first: it is built on this bill`);
+    const [row] = await getDb().update(clientRaBills).set({ status: "draft", submittedAt: null, updatedAt: new Date() }).where(eq(clientRaBills.id, id)).returning();
+    await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Reopened RA bill", recordId: id, projectId: bill.projectId, description: `RA bill ${bill.raNo} reopened` });
+    return row;
+  },
+};

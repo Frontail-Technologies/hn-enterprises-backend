@@ -177,6 +177,18 @@ export const mdpeLines = pgTable(
   }),
 );
 
+/** The shot's row on the client's LAYING / COMMISSIONING sheets. */
+export type HddShotLaying = {
+  reportNo?: string;
+  openCutMetres?: number;
+  coupler?: number;
+  tee?: number;
+  saddle?: number;
+  endcap?: number;
+  pcc?: number;
+  commissioningDate?: string;
+};
+
 /** One HDD shot (bore) of a line: its rods, bore parameters and what the bore plan sheet shows. */
 export const hddShots = pgTable(
   "hdd_shots",
@@ -202,6 +214,7 @@ export const hddShots = pgTable(
     params: jsonb("params").$type<HddShotParams>().notNull().default({}),
     plan: jsonb("plan").$type<HddShotPlan>().notNull().default({ landmarks: [] }),
     sheet: jsonb("sheet").$type<HddShotSheet>().notNull().default({}),
+    laying: jsonb("laying").$type<HddShotLaying>().notNull().default({}),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdByName: text("created_by_name"),
     updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),

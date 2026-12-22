@@ -15,6 +15,28 @@ export const projectListQuerySchema = t.Object({
   city: t.Optional(t.String()),
 });
 
+const percent = t.Optional(t.Number({ minimum: 0, maximum: 100 }));
+const text = (max: number) => t.Optional(t.String({ maxLength: max }));
+/** Contract details for the client's RA bill. */
+export const projectContractSchema = t.Object({
+  loaNo: text(200),
+  loaDate: text(30),
+  roNo: text(200),
+  roDate: text(30),
+  natureOfWork: text(400),
+  workLocation: text(200),
+  clientAddress: text(600),
+  clientPan: text(20),
+  clientGstin: text(20),
+  contractValueInclGst: t.Optional(t.Number({ minimum: 0 })),
+  invoicePrefix: text(80),
+  billKind: t.Optional(t.Union([t.Literal("pe"), t.Literal("lmc")])),
+  gstPercent: percent,
+  incomeTaxTdsPercent: percent,
+  gstTdsPercent: percent,
+  retentionPercent: percent,
+});
+
 export const createProjectBodySchema = t.Object({
   name: t.String({ minLength: 1 }),
   code: t.Optional(t.String()),
@@ -30,6 +52,7 @@ export const createProjectBodySchema = t.Object({
   status: t.Optional(projectStatusSchema),
   contractValue: t.Optional(t.Number()),
   projectManager: t.Optional(t.String()),
+  contract: t.Optional(projectContractSchema),
 });
 
 export const updateProjectBodySchema = t.Partial(createProjectBodySchema);
