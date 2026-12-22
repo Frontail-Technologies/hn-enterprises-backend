@@ -51,6 +51,25 @@ export const lineBodySchema = t.Object({
         ),
       ),
       notes: t.Optional(t.Array(t.String({ maxLength: 300 }), { maxItems: 12 })),
+      route: t.Optional(
+        t.Object({
+          points: t.Array(t.Tuple([t.Number({ minimum: -90, maximum: 90 }), t.Number({ minimum: -180, maximum: 180 })]), { maxItems: 5000 }),
+          source: t.Optional(t.Union([t.Literal("kml"), t.Literal("drawn"), t.Literal("shots")])),
+          layer: short(120),
+        }),
+      ),
+      pins: t.Optional(
+        t.Array(
+          t.Object({
+            id: t.String({ maxLength: 40 }),
+            lat: t.Number({ minimum: -90, maximum: 90 }),
+            lng: t.Number({ minimum: -180, maximum: 180 }),
+            name: short(200),
+            kind: t.Optional(t.Union(["valve", "chamber", "marker", "pit", "other"].map((value) => t.Literal(value)))),
+          }),
+          { maxItems: 500 },
+        ),
+      ),
     }),
   ),
 });

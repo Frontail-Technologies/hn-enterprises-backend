@@ -46,6 +46,13 @@ async function viewerName(id: string) {
   return row?.name ?? null;
 }
 
+/** [lat, lng] when both are numbers (else null). */
+function gps(lat: unknown, lng: unknown): [number, number] | null {
+  const a = Number(lat);
+  const b = Number(lng);
+  return lat != null && lng != null && Number.isFinite(a) && Number.isFinite(b) && (a !== 0 || b !== 0) ? [a, b] : null;
+}
+
 async function lineOrThrow(id: string, viewer: AuthTokenPayload) {
   const [line] = await getDb().select().from(mdpeLines).where(eq(mdpeLines.id, id)).limit(1);
   if (!line) throw new Error("MDPE line not found");
@@ -121,13 +128,17 @@ export const mdpeService = {
     await assertProjectAccess(viewer, projectId);
     const lines = await getDb().select().from(mdpeLines).where(eq(mdpeLines.projectId, projectId)).orderBy(desc(mdpeLines.createdAt));
     const shots = await getDb()
-      .select({ lineId: hddShots.lineId, rods: hddShots.rods, rodLengthMetres: hddShots.rodLengthMetres })
+      .select({ lineId: hddShots.lineId, shotNo: hddShots.shotNo, rods: hddShots.rods, rodLengthMetres: hddShots.rodLengthMetres, entryLat: hddShots.entryLat, entryLng: hddShots.entryLng, exitLat: hddShots.exitLat, exitLng: hddShots.exitLng })
       .from(hddShots)
       .where(eq(hddShots.projectId, projectId));
     return lines.map((line) => {
       const own = shots.filter((shot) => shot.lineId === line.id);
       const drilled = own.reduce((acc, shot) => acc + shot.rods.length * Number(shot.rodLengthMetres), 0);
-      return { ...line, shotCount: own.length, drilledMetres: Math.round(drilled * 100) / 100 };
+      // For the network map: each shot's entry / exit pit GPS (when typed).
+      const pits = own
+        .map((shot) => ({ shotNo: shot.shotNo, entry: gps(shot.entryLat, shot.entryLng), exit: gps(shot.exitLat, shot.exitLng) }))
+        .filter((shot) => shot.entry || shot.exit);
+      return { ...line, shotCount: own.length, drilledMetres: Math.round(drilled * 100) / 100, pits };
     });
   },
 
@@ -150,8 +161,11 @@ export const mdpeService = {
   },
 
   async updateLine(id: string, input: Partial<LineInput>, viewer: AuthTokenPayload) {
-    await lineOrThrow(id, viewer);
-    const [line] = await getDb().update(mdpeLines).set({ ...lineValues(input), updatedAt: new Date() }).where(eq(mdpeLines.id, id)).returning();
+    const existing = await lineOrThrow(id, viewer);
+    const values = lineValues(input);
+    // The graph is merged: the AS GRAPH page and the network map each send only their own parts.
+    if (values.graph) values.graph = { ...(existing.graph ?? {}), ...values.graph };
+    const [line] = await getDb().update(mdpeLines).set({ ...values, updatedAt: new Date() }).where(eq(mdpeLines.id, id)).returning();
     return line;
   },
 
