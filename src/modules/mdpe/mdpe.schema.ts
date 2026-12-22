@@ -114,7 +114,7 @@ export const landmarkSchema = t.Object({
   depth: short(20),
 });
 
-const STATION_MARKS = ["coupler", "reducer", "tee", "saddle", "elbow", "endcap", "valve", "transition", "ep", "transformer", "hardRock", "roadCrossing", "drain", "stoneMarker", "plateMarker", "poleMarker"];
+const STATION_MARKS = ["coupler", "reducer", "tee", "saddle", "elbow", "endcap", "valve", "transition", "ep", "transformer", "hardRock", "roadCrossing", "drain", "stoneMarker", "plateMarker", "poleMarker", "chamber600", "chamber1000"];
 export const stationSchema = t.Object({
   id: t.String({ maxLength: 40 }),
   atMetres: t.Number({ minimum: 0, maximum: 100000 }),
@@ -137,6 +137,19 @@ export const planSchema = t.Object({
   ),
   crossAtMetres: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
   pipeSide: t.Optional(t.Union([t.Literal("left"), t.Literal("right")])),
+});
+
+const quantity = t.Optional(t.Number({ minimum: 0, maximum: 1_000_000 }));
+/** The shot's row on the client's LAYING / COMMISSIONING sheets. */
+export const layingSchema = t.Object({
+  reportNo: t.Optional(t.String({ maxLength: 60 })),
+  openCutMetres: quantity,
+  coupler: quantity,
+  tee: quantity,
+  saddle: quantity,
+  endcap: quantity,
+  pcc: quantity,
+  commissioningDate: t.Optional(t.String({ maxLength: 30 })),
 });
 
 export const sheetSchema = t.Object({
@@ -169,6 +182,7 @@ export const shotBodySchema = t.Object({
   params: t.Optional(paramsSchema),
   plan: t.Optional(planSchema),
   sheet: t.Optional(sheetSchema),
+  laying: t.Optional(layingSchema),
 });
 
 export const shotPatchSchema = t.Partial(shotBodySchema);

@@ -5,6 +5,7 @@ import { attendanceRoutes } from "./attendance/attendance.routes";
 import { auditLogsRoutes } from "./audit-logs/audit-logs.routes";
 import { authRoutes } from "./auth/auth.routes";
 import { billsRoutes } from "./bills/bills.routes";
+import { clientBillingRoutes } from "./client-billing/client-billing.routes";
 import { complaintsRoutes } from "./complaints/complaints.routes";
 import { customersRoutes } from "./customers/customers.routes";
 import { dashboardRoutes } from "./dashboard/dashboard.routes";
@@ -49,6 +50,7 @@ export const apiModules = new Elysia()
   .use(planningRoutes)
   .use(plumbersRoutes)
   .use(billsRoutes)
+  .use(clientBillingRoutes)
   .use(materialsRoutes)
   .use(drawingSymbolsRoutes)
   .use(inventoryRoutes)
