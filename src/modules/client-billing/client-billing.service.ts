@@ -27,6 +27,9 @@ const COMPANY_KEY = "company";
 export type MarkerInput = {
   date?: string;
   location: string;
+  kind?: string;
+  size?: string | null;
+  lineId?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   counts?: MarkerCounts;
@@ -254,6 +257,9 @@ export const clientBillingService = {
         projectId,
         date: blank(input.date) ?? null,
         location: input.location.trim(),
+        kind: input.kind ?? "marker",
+        size: input.size?.trim() || null,
+        lineId: input.lineId ?? null,
         latitude: num(input.latitude) ?? null,
         longitude: num(input.longitude) ?? null,
         counts: positive(input.counts) ?? {},
@@ -272,6 +278,9 @@ export const clientBillingService = {
       .set({
         ...(input.date !== undefined ? { date: blank(input.date) } : {}),
         ...(input.location !== undefined ? { location: input.location.trim() } : {}),
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
+        ...(input.size !== undefined ? { size: input.size?.trim() || null } : {}),
+        ...(input.lineId !== undefined ? { lineId: input.lineId } : {}),
         ...(input.latitude !== undefined ? { latitude: num(input.latitude) } : {}),
         ...(input.longitude !== undefined ? { longitude: num(input.longitude) } : {}),
         ...(input.counts !== undefined ? { counts: positive(input.counts) } : {}),

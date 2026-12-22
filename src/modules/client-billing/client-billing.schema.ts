@@ -6,7 +6,10 @@ const date = text(30);
 
 export const markerBodySchema = t.Object({
   date,
-  location: t.String({ minLength: 1, maxLength: 300 }),
+  location: t.String({ maxLength: 300 }),
+  kind: t.Optional(t.Union(["valve", "note", "chamber600", "chamber1000", "routeMarker", "poleMarker", "marker"].map((value) => t.Literal(value)))),
+  size: t.Optional(t.Union([t.String({ maxLength: 20 }), t.Null()])),
+  lineId: t.Optional(t.Union([t.String({ format: "uuid" }), t.Null()])),
   latitude: t.Optional(t.Union([t.Number({ minimum: -90, maximum: 90 }), t.Null()])),
   longitude: t.Optional(t.Union([t.Number({ minimum: -180, maximum: 180 }), t.Null()])),
   counts: t.Optional(t.Record(t.String({ maxLength: 40 }), qty)),

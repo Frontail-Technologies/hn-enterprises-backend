@@ -1,6 +1,7 @@
 import { index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { users } from "./auth.schema";
 import { bills } from "./bill.schema";
+import { mdpeLines } from "./mdpe.schema";
 import { projects } from "./project.schema";
 
 /** What a marker row put in (POLE & ROUTE MARKER SUMMARY columns). */
@@ -17,7 +18,13 @@ export const projectMarkers = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     date: text("date"),
-    location: text("location").notNull(),
+    location: text("location").notNull().default(""),
+    /** What the mark is: valve (ball valve), note, chamber600, chamber1000, routeMarker, poleMarker, marker (old entries). */
+    kind: text("kind").notNull().default("marker"),
+    /** Size of a valve ("90"). */
+    size: text("size"),
+    /** The MDPE line it sits on (nearest within a few metres when placed). */
+    lineId: uuid("line_id").references(() => mdpeLines.id, { onDelete: "set null" }),
     latitude: numeric("latitude", { precision: 10, scale: 6 }),
     longitude: numeric("longitude", { precision: 10, scale: 6 }),
     counts: jsonb("counts").$type<MarkerCounts>().notNull().default({}),
