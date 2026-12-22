@@ -205,6 +205,32 @@ export const clientBillingService = {
       .filter((row) => (!from || (row.installationDate && row.installationDate >= from)) && (!to || (row.installationDate && row.installationDate <= to)));
   },
 
+  // ---- MDPE laying / commissioning sheets: the project's HDD shots with their line and laying row ----
+  async mdpeLaying(projectId: string, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    const shots = await getDb()
+      .select({
+        id: hddShots.id,
+        lineId: hddShots.lineId,
+        lineName: mdpeLines.name,
+        linePipeSize: mdpeLines.pipeSize,
+        shotNo: hddShots.shotNo,
+        date: hddShots.date,
+        pipeSize: hddShots.pipeSize,
+        rodLengthMetres: hddShots.rodLengthMetres,
+        rods: hddShots.rods,
+        params: hddShots.params,
+        plan: hddShots.plan,
+        laying: hddShots.laying,
+      })
+      .from(hddShots)
+      .innerJoin(mdpeLines, eq(mdpeLines.id, hddShots.lineId))
+      .where(eq(hddShots.projectId, projectId))
+      .orderBy(asc(hddShots.date), asc(hddShots.shotNo));
+    // Only what the sheet needs from the plan: the fittings marked along the shot.
+    return shots.map(({ plan, ...shot }) => ({ ...shot, fittingMarks: ((plan as { stations?: { mark?: string }[] } | null)?.stations ?? []).map((station) => station.mark).filter(Boolean) }));
+  },
+
   // ---- Markers ----
   async listMarkers(projectId: string, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
