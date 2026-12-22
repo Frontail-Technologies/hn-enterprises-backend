@@ -31,8 +31,8 @@ const breakupSchema = t.Object({
 
 const sorItemSchema = t.Object({
   code: t.String({ maxLength: 30 }),
-  title: t.String({ maxLength: 2000 }),
-  description: text(4000),
+  title: t.String({ maxLength: 8000 }),
+  description: text(40000),
   unit: text(30),
   sorQty: t.Optional(t.Union([t.Number(), t.Null()])),
   roQty: t.Optional(t.Union([t.Number(), t.Null()])),
