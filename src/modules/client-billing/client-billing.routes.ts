@@ -2,7 +2,7 @@ import { Elysia, t } from "elysia";
 import { auth } from "@plugins";
 import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
-import { companyBodySchema, markerBodySchema, raBillBodySchema, raBillPatchSchema, raBillSubmitSchema, sivBodySchema, sorBodySchema } from "./client-billing.schema";
+import { companyBodySchema, markerBodySchema, openingBillSchema, raBillBodySchema, raBillPatchSchema, raBillSubmitSchema, sivBodySchema, sorBodySchema } from "./client-billing.schema";
 import { clientBillingService as service } from "./client-billing.service";
 
 const ADMINS: ["super_admin", "admin"] = ["super_admin", "admin"];
@@ -54,6 +54,11 @@ export const clientBillingRoutes = new Elysia({ prefix: "/client-billing" })
         requireRole: ADMINS,
       })
       .get("/bills", ({ params, currentUser, set }) => run(set, "Unable to load the RA bills", () => service.listBills(params.projectId, currentUser as AuthTokenPayload)), { params: project, requireRole: ADMINS })
+      .post("/bills/opening", ({ params, body, currentUser, set }) => run(set, "Unable to save the opening bill", () => service.saveOpeningBill(params.projectId, body, currentUser as AuthTokenPayload), "Opening bill saved"), {
+        params: project,
+        body: openingBillSchema,
+        requireRole: ADMINS,
+      })
       .post("/bills", ({ params, body, currentUser, set }) => run(set, "Unable to create the RA bill", () => service.createBill(params.projectId, body, currentUser as AuthTokenPayload), "RA bill created"), {
         params: project,
         body: raBillBodySchema,

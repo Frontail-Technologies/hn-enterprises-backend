@@ -68,6 +68,18 @@ export const raBillSubmitSchema = t.Object({
   totals: t.Object({ totalExclGst: t.Number(), gst: t.Number(), totalInclGst: t.Number(), netPayable: t.Number() }),
 });
 
+/** The last bill made in Excel, saved as a submitted bill so the app's next bill carries on from it. */
+export const openingBillSchema = t.Object({
+  sequence: t.Integer({ minimum: 1, maximum: 999 }),
+  raNo: t.String({ minLength: 1, maxLength: 120 }),
+  periodFrom: t.String({ maxLength: 30 }),
+  periodTo: t.String({ maxLength: 30 }),
+  invoiceNo: text(120),
+  invoiceDate: date,
+  snapshot: t.Record(t.String(), t.Any()),
+  totals: t.Object({ totalExclGst: t.Number(), gst: t.Number(), totalInclGst: t.Number(), netPayable: t.Number() }),
+});
+
 export const companyBodySchema = t.Object({
   name: text(200),
   address: text(600),

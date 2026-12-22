@@ -251,7 +251,8 @@ export const clientBillingService = {
   },
   async deleteBill(id: string, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
-    assertDraft(bill);
+    // An imported opening bill can go (import again); a submitted app bill must be reopened first.
+    if (!(bill.snapshot as { imported?: boolean } | null)?.imported) assertDraft(bill);
     await getDb().transaction(async (tx) => {
       // A reopened bill already has its ledger row: it goes too, unless payments were entered on it.
       if (bill.ledgerBillId) {
@@ -358,10 +359,45 @@ export const clientBillingService = {
     });
   },
 
+  /** Saves the last Excel bill (imported) as a submitted bill without a ledger row: the opening balances. */
+  async saveOpeningBill(
+    projectId: string,
+    input: RaBillInput & { sequence: number; snapshot: Record<string, unknown>; totals: { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number } },
+    viewer: AuthTokenPayload,
+  ) {
+    await assertProjectAccess(viewer, projectId);
+    const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
+    const [taken] = await getDb().select({ id: clientRaBills.id, status: clientRaBills.status, snapshot: clientRaBills.snapshot }).from(clientRaBills).where(and(eq(clientRaBills.projectId, projectId), eq(clientRaBills.sequence, input.sequence))).limit(1);
+    if (taken && !(taken.snapshot as { imported?: boolean } | null)?.imported) throw new Error(`RA bill no. ${input.sequence} already exists in the app`);
+    const values = {
+      projectId,
+      sequence: input.sequence,
+      raNo: input.raNo.trim(),
+      periodFrom: input.periodFrom,
+      periodTo: input.periodTo,
+      invoiceNo: blank(input.invoiceNo) ?? null,
+      invoiceDate: blank(input.invoiceDate) ?? null,
+      status: "submitted" as const,
+      snapshot: input.snapshot,
+      totalExclGst: money(input.totals.totalExclGst),
+      gst: money(input.totals.gst),
+      totalInclGst: money(input.totals.totalInclGst),
+      netPayable: money(input.totals.netPayable),
+      submittedAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const [row] = taken
+      ? await getDb().update(clientRaBills).set(values).where(eq(clientRaBills.id, taken.id)).returning()
+      : await getDb().insert(clientRaBills).values({ ...values, createdBy: viewer.id }).returning();
+    await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Imported opening bill", recordId: row?.id, projectId, description: `Opening bill ${input.raNo} imported from Excel` });
+    return row;
+  },
+
   /** Opens a submitted bill again (only the latest one, so later bills' "previous" stays right). */
   async reopenBill(id: string, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
     if (bill.status !== "submitted") throw new Error("This RA bill is not submitted");
+    if ((bill.snapshot as { imported?: boolean } | null)?.imported) throw new Error("This is the opening bill imported from Excel; import it again to change it");
     const [later] = await getDb()
       .select({ raNo: clientRaBills.raNo })
       .from(clientRaBills)
