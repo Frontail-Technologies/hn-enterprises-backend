@@ -222,13 +222,23 @@ export const clientBillingService = {
         params: hddShots.params,
         plan: hddShots.plan,
         laying: hddShots.laying,
+        entryLat: hddShots.entryLat,
+        entryLng: hddShots.entryLng,
       })
       .from(hddShots)
       .innerJoin(mdpeLines, eq(mdpeLines.id, hddShots.lineId))
       .where(eq(hddShots.projectId, projectId))
       .orderBy(asc(hddShots.date), asc(hddShots.shotNo));
     // Only what the sheet needs from the plan: the fittings marked along the shot.
-    return shots.map(({ plan, ...shot }) => ({ ...shot, fittingMarks: ((plan as { stations?: { mark?: string }[] } | null)?.stations ?? []).map((station) => station.mark).filter(Boolean) }));
+    return shots.map(({ plan, ...shot }) => {
+      const stations = ((plan as { stations?: { mark?: string; markSize?: string }[] } | null)?.stations ?? []).filter((station) => station.mark);
+      return {
+        ...shot,
+        fittingMarks: stations.map((station) => station.mark as string),
+        // Marks with their size (a valve marked "63" on a 90 mm shot is a 63 mm valve).
+        marks: stations.map((station) => ({ mark: station.mark as string, size: station.markSize?.trim() ?? "" })),
+      };
+    });
   },
 
   // ---- Markers ----
@@ -437,6 +447,9 @@ export const clientBillingService = {
         rods: hddShots.rods,
         params: hddShots.params,
         laying: hddShots.laying,
+        plan: hddShots.plan,
+        entryLat: hddShots.entryLat,
+        entryLng: hddShots.entryLng,
       })
       .from(hddShots)
       .innerJoin(mdpeLines, eq(mdpeLines.id, hddShots.lineId))
@@ -448,7 +461,12 @@ export const clientBillingService = {
       db.select().from(projectSivs).where(eq(projectSivs.projectId, bill.projectId)).orderBy(asc(projectSivs.date)),
       this.company(),
     ]);
-    return { bill, project, company, previous: previous ?? null, sor, shots, markers, sivs };
+    // The shots' station marks (markers, chambers, valves) instead of their whole plan.
+    const withMarks = shots.map(({ plan, ...shot }) => ({
+      ...shot,
+      marks: ((plan as { stations?: { mark?: string; markSize?: string }[] } | null)?.stations ?? []).filter((station) => station.mark).map((station) => ({ mark: station.mark as string, size: station.markSize?.trim() ?? "" })),
+    }));
+    return { bill, project, company, previous: previous ?? null, sor, shots: withMarks, markers, sivs };
   },
 
   /** Freezes the bill (its tabs and cumulative lines) and puts it in the Client Billing ledger. */

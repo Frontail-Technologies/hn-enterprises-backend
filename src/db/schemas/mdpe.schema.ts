@@ -54,7 +54,9 @@ export type HddStationMark =
   | "drain"
   | "stoneMarker"
   | "plateMarker"
-  | "poleMarker";
+  | "poleMarker"
+  | "chamber600"
+  | "chamber1000";
 
 /**
  * An as-built measurement along the shot (every ~10 m on site): how far the pipe is from the road's

@@ -114,7 +114,7 @@ export const landmarkSchema = t.Object({
   depth: short(20),
 });
 
-const STATION_MARKS = ["coupler", "reducer", "tee", "saddle", "elbow", "endcap", "valve", "transition", "ep", "transformer", "hardRock", "roadCrossing", "drain", "stoneMarker", "plateMarker", "poleMarker"];
+const STATION_MARKS = ["coupler", "reducer", "tee", "saddle", "elbow", "endcap", "valve", "transition", "ep", "transformer", "hardRock", "roadCrossing", "drain", "stoneMarker", "plateMarker", "poleMarker", "chamber600", "chamber1000"];
 export const stationSchema = t.Object({
   id: t.String({ maxLength: 40 }),
   atMetres: t.Number({ minimum: 0, maximum: 100000 }),
