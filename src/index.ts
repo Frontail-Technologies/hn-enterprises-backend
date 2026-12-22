@@ -4,6 +4,7 @@ import { assertRequiredEnv, CORS_CONFIGS, HOST, PORT } from "@constants";
 import { apiModules } from "@modules";
 import { uploadsStaticRoutes } from "@modules/uploads/uploads.static.routes";
 import { desktopUpdatesStaticRoutes } from "@modules/uploads/desktop-updates.static.routes";
+import { mapShareStaticRoutes } from "@modules/mdpe/map-share";
 import { errorHandler, requestLogger } from "@plugins";
 import { startActivityRetention } from "@modules/activity/activity-retention";
 
@@ -15,6 +16,7 @@ const app = new Elysia()
   .use(errorHandler)
   .use(uploadsStaticRoutes)
   .use(desktopUpdatesStaticRoutes)
+  .use(mapShareStaticRoutes)
   .group("/api", (api) =>
     api.use(apiModules).get("/", () => ({
       success: true,

@@ -5,6 +5,9 @@ import { errorMessage, ok, statusFromError } from "@utils";
 import { parseHddWorkbook } from "./hdd-import";
 import { lineBodySchema, shotBodySchema, shotPatchSchema } from "./mdpe.schema";
 import { mdpeService } from "./mdpe.service";
+import { mapShareToken } from "./map-share";
+import { assertProjectAccess } from "@modules/projects/project-access.service";
+import { auditService } from "@services";
 
 const ADMINS: ["super_admin", "admin"] = ["super_admin", "admin"];
 const id = t.Object({ id: t.String({ format: "uuid" }) });
@@ -36,6 +39,22 @@ export const mdpeRoutes = new Elysia()
         "/",
         ({ body, currentUser, set }) => run(set, "Unable to add the MDPE line", () => mdpeService.createLine(body.projectId, body, currentUser as AuthTokenPayload), "MDPE line added"),
         { body: t.Intersect([t.Object({ projectId: t.String({ format: "uuid" }) }), lineBodySchema]), requireRole: ADMINS },
+      )
+      // A view-only link to the project's Network Map that anyone can open (see map-share.ts).
+      .post(
+        "/share-link",
+        ({ body, currentUser, request, set }) =>
+          run(set, "Unable to make the link", async () => {
+            const viewer = currentUser as AuthTokenPayload;
+            await assertProjectAccess(viewer, body.projectId);
+            const expiresAt = new Date(Date.now() + body.days * 86_400_000);
+            const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "";
+            const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host);
+            const proto = request.headers.get("x-forwarded-proto") ?? (local ? "http" : "https");
+            await auditService.log({ userId: viewer.id, module: "MDPE", action: "Shared Network Map", recordId: body.projectId, description: `View-only Network Map link made, valid for ${body.days} days`, projectId: body.projectId });
+            return { url: `${proto}://${host}/share/map/${mapShareToken(body.projectId, expiresAt)}`, expiresAt: expiresAt.toISOString() };
+          }),
+        { body: t.Object({ projectId: t.String({ format: "uuid" }), days: t.Number({ minimum: 1, maximum: 365 }) }), requireRole: ADMINS },
       )
       .get("/:id", ({ params, currentUser, set }) => run(set, "Unable to load the MDPE line", () => mdpeService.getLine(params.id, currentUser as AuthTokenPayload)), {
         params: id,
