@@ -6,6 +6,7 @@ import {
   bills,
   clientRaBills,
   clientSorItems,
+  customerLmcPipeRecords,
   customers,
   hddShots,
   mdpeLines,
@@ -141,6 +142,66 @@ export const clientBillingService = {
         };
       })
       .filter((row) => row.giHalf > 0 || row.giThreeQuarter > 0 || row.giOne > 0)
+      .filter((row) => (!from || (row.installationDate && row.installationDate >= from)) && (!to || (row.installationDate && row.installationDate <= to)));
+  },
+
+  // ---- GC & Laying details: one row per customer whose 20 mm service is laid ----
+  async gcSummary(projectId: string, viewer: AuthTokenPayload, from?: string, to?: string) {
+    await assertProjectAccess(viewer, projectId);
+    const db = getDb();
+    const rows = await db
+      .select({
+        id: customers.id,
+        reportNo: customers.gcReportNumber,
+        trNo: customers.trBpNumber,
+        name: customers.customerName,
+        locality: customers.fullAddress,
+        lmc: customers.lmcPipelineWork,
+        meter: customers.commissioningConversion,
+      })
+      .from(customers)
+      .where(eq(customers.projectId, projectId));
+    const pipes = await db
+      .select({ customerId: customerLmcPipeRecords.customerId, size: customerLmcPipeRecords.pipeSize, length: customerLmcPipeRecords.lengthMetres, testing: customerLmcPipeRecords.testingDate, purging: customerLmcPipeRecords.purgingDate, laying: customerLmcPipeRecords.layingDate })
+      .from(customerLmcPipeRecords)
+      .innerJoin(customers, eq(customers.id, customerLmcPipeRecords.customerId))
+      .where(eq(customers.projectId, projectId));
+    const byCustomer = new Map<string, typeof pipes>();
+    for (const pipe of pipes) byCustomer.set(pipe.customerId, [...(byCustomer.get(pipe.customerId) ?? []), pipe]);
+    const num = (value: unknown) => {
+      const parsed = Number(String(value ?? "").replace(/,/g, "").trim());
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    /** A typed number, or null when the field is blank (the sheet's formula fills it). */
+    const typed = (value: unknown) => (String(value ?? "").trim() === "" ? null : num(value));
+    const day = (value: Date | string | null | undefined) => (value ? new Date(value).toISOString().slice(0, 10) : "");
+    const round = (value: number) => Math.round(value * 100) / 100;
+    return rows
+      .map((row) => {
+        const lmc = (row.lmc ?? {}) as Record<string, unknown>;
+        const meter = (row.meter ?? {}) as Record<string, unknown>;
+        const records = byCustomer.get(row.id) ?? [];
+        const length = (size: string) => round(records.filter((record) => record.size === size).reduce((sum, record) => sum + num(record.length), 0));
+        const dates = (pick: (record: (typeof records)[number]) => Date | string | null) => records.map((record) => day(pick(record))).filter(Boolean).sort();
+        return {
+          id: row.id,
+          reportNo: row.reportNo ?? "",
+          trNo: row.trNo,
+          name: row.name,
+          locality: row.locality ?? "",
+          installationDate: String(meter.installationDate ?? "").slice(0, 10) || (dates((record) => record.laying)[0] ?? ""),
+          testingDate: dates((record) => record.purging ?? record.testing).at(-1) ?? "",
+          underGc: round(num(lmc.fourMetresUnderGc)),
+          aboveGc: round(num(lmc.fourMetresAboveGc)),
+          pipe32: length("32_mm"),
+          tf: round(num(lmc.tfHalfInch) + num(lmc.tfOneInch)),
+          pcc: typed(lmc.pcc),
+          rcc: typed(lmc.rccNalaCrossing),
+          paver: typed(lmc.paverBlocks),
+          hardRock: typed(lmc.hardRock),
+        };
+      })
+      .filter((row) => row.underGc > 0 || row.aboveGc > 0)
       .filter((row) => (!from || (row.installationDate && row.installationDate >= from)) && (!to || (row.installationDate && row.installationDate <= to)));
   },
 

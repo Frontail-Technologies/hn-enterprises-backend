@@ -40,6 +40,11 @@ export const clientBillingRoutes = new Elysia({ prefix: "/client-billing" })
         query: t.Object({ from: t.Optional(t.String({ maxLength: 10 })), to: t.Optional(t.String({ maxLength: 10 })) }),
         requireRole: ADMINS,
       })
+      .get("/gc-summary", ({ params, query, currentUser, set }) => run(set, "Unable to load the GC summary", () => service.gcSummary(params.projectId, currentUser as AuthTokenPayload, query.from, query.to)), {
+        params: project,
+        query: t.Object({ from: t.Optional(t.String({ maxLength: 10 })), to: t.Optional(t.String({ maxLength: 10 })) }),
+        requireRole: ADMINS,
+      })
       .get("/markers", ({ params, currentUser, set }) => run(set, "Unable to load the markers", () => service.listMarkers(params.projectId, currentUser as AuthTokenPayload)), { params: project, requireRole: ADMINS })
       .post("/markers", ({ params, body, currentUser, set }) => run(set, "Unable to add the marker", () => service.createMarker(params.projectId, body, currentUser as AuthTokenPayload), "Marker added"), {
         params: project,
