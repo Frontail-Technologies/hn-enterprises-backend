@@ -216,6 +216,7 @@ export const clientBillingService = {
         id: hddShots.id,
         lineId: hddShots.lineId,
         lineName: mdpeLines.name,
+        lineArea: mdpeLines.area,
         linePipeSize: mdpeLines.pipeSize,
         shotNo: hddShots.shotNo,
         date: hddShots.date,
