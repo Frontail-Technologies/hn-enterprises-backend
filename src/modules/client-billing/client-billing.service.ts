@@ -134,6 +134,7 @@ async function writeSor(tx: Tx, projectId: string, items: SorItemInput[]) {
 async function writeOpeningBill(tx: Tx, projectId: string, input: OpeningBillInput, viewer: AuthTokenPayload) {
   const [taken] = await tx.select({ id: clientRaBills.id, status: clientRaBills.status, snapshot: clientRaBills.snapshot, ledgerBillId: clientRaBills.ledgerBillId }).from(clientRaBills).where(and(eq(clientRaBills.projectId, projectId), eq(clientRaBills.sequence, input.sequence))).limit(1);
   if (taken && !(taken.snapshot as { imported?: boolean } | null)?.imported) throw new Error(`RA bill no. ${input.sequence} already exists in the app (${taken.status}); delete it first or import a later bill`);
+  if (taken) await assertUnlocked({ ledgerBillId: taken.ledgerBillId, raNo: input.raNo }, tx);
   const values = {
     projectId,
     sequence: input.sequence,
@@ -176,6 +177,13 @@ async function billOrThrow(id: string, viewer: AuthTokenPayload) {
 
 function assertDraft(bill: { status: string }) {
   if (bill.status !== "draft") throw new Error("This RA bill is submitted. Reopen it to change it.");
+}
+
+/** A submitted RA bill is locked through its Payments row (Lock on the bill): then nothing about it can change. */
+async function assertUnlocked(bill: { ledgerBillId: string | null; raNo: string }, tx: Pick<ReturnType<typeof getDb>, "select"> = getDb()) {
+  if (!bill.ledgerBillId) return;
+  const [ledger] = await tx.select({ lockedAt: bills.lockedAt, lockedByName: bills.lockedByName }).from(bills).where(eq(bills.id, bill.ledgerBillId)).limit(1);
+  if (ledger?.lockedAt) throw new Error(`${bill.raNo} is locked${ledger.lockedByName ? ` by ${ledger.lockedByName}` : ""}. Unlock it to change it.`);
 }
 
 export const clientBillingService = {
@@ -492,15 +500,16 @@ export const clientBillingService = {
         pending: PENDING_SQL,
         paymentStatus: BILL_STATUS_SQL,
         ledgerLocked: bills.lockedAt,
+        ledgerLockedBy: bills.lockedByName,
       })
       .from(clientRaBills)
       .leftJoin(bills, eq(bills.id, clientRaBills.ledgerBillId))
       .where(eq(clientRaBills.projectId, projectId))
       .orderBy(desc(clientRaBills.sequence));
-    return rows.map(({ bill, received, netReceivable, pending, paymentStatus, ledgerLocked }) => ({
+    return rows.map(({ bill, received, netReceivable, pending, paymentStatus, ledgerLocked, ledgerLockedBy }) => ({
       ...bill,
       payment: bill.ledgerBillId
-        ? { received: Number(received ?? 0), netReceivable: Number(netReceivable ?? 0), pending: Number(pending ?? 0), status: paymentStatus, locked: Boolean(ledgerLocked) }
+        ? { received: Number(received ?? 0), netReceivable: Number(netReceivable ?? 0), pending: Number(pending ?? 0), status: paymentStatus, locked: Boolean(ledgerLocked), lockedByName: ledgerLockedBy ?? "" }
         : null,
     }));
   },
@@ -546,6 +555,7 @@ export const clientBillingService = {
   },
   async deleteBill(id: string, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
+    await assertUnlocked(bill);
     // An imported opening bill can go (import again); a submitted app bill must be reopened first.
     if (!(bill.snapshot as { imported?: boolean } | null)?.imported) assertDraft(bill);
     await getDb().transaction(async (tx) => {
@@ -611,7 +621,10 @@ export const clientBillingService = {
       marks: ((plan as { stations?: { mark?: string; markSize?: string }[] } | null)?.stations ?? []).filter((station) => station.mark).map((station) => ({ mark: station.mark as string, size: station.markSize?.trim() ?? "" })),
     }));
     const sivs = withInventorySivs(typedSivs, inventory);
-    return { bill, project, company, previous: previous ?? null, sor, shots: withMarks, markers, sivs };
+    // Locked through its Payments row (the bills ledger's lock).
+    const [ledger] = bill.ledgerBillId ? await db.select({ lockedAt: bills.lockedAt, lockedByName: bills.lockedByName }).from(bills).where(eq(bills.id, bill.ledgerBillId)).limit(1) : [];
+    const lock = { isLocked: Boolean(ledger?.lockedAt), lockedByName: ledger?.lockedByName ?? "" };
+    return { bill, project, company, previous: previous ?? null, sor, shots: withMarks, markers, sivs, lock };
   },
 
   /** Freezes the bill (its tabs and cumulative lines) and puts it in the Client Billing ledger. */
@@ -658,6 +671,7 @@ export const clientBillingService = {
   async reopenBill(id: string, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
     if (bill.status !== "submitted") throw new Error("This RA bill is not submitted");
+    await assertUnlocked(bill);
     if ((bill.snapshot as { imported?: boolean } | null)?.imported) throw new Error("This is the opening bill imported from Excel; import it again to change it");
     const [later] = await getDb()
       .select({ raNo: clientRaBills.raNo })
