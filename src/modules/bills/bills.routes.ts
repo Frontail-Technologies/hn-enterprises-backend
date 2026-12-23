@@ -3,6 +3,7 @@ import { auth } from "@plugins";
 import { errorMessage, ok, statusFromError } from "@utils";
 import { billsController } from "./bills.controller";
 import { billsService } from "./bills.service";
+import { billsImportService } from "./bills.import.service";
 import {
   billListQuerySchema,
   createBillBodySchema,
@@ -12,6 +13,13 @@ import {
   updateBillBodySchema,
   updateBillPaymentBodySchema,
 } from "./bills.schema";
+
+const importRow = t.Object({
+  billNumber: t.String(), project: t.String(), billDate: t.String(), dueDate: t.String(), amount: t.String(), tax: t.String(),
+  tdsIncome: t.String(), tdsGst: t.String(), prs: t.String(), bankGuarantee: t.String(), holdAmount: t.String(), status: t.String(),
+  remarks: t.String(), received: t.String(), receivedDate: t.String(), mode: t.String(),
+});
+const importQuery = t.Object({ billingType: t.Optional(t.Union([t.Literal("standard"), t.Literal("hn")])) });
 
 export const billsRoutes = new Elysia({ prefix: "/bills" })
   .use(auth)
@@ -23,6 +31,46 @@ export const billsRoutes = new Elysia({ prefix: "/bills" })
     query: billListQuerySchema,
     requireAuth: true,
   })
+  // Billing → Import (Bill or HN Billing list): preview, fix a row, then import.
+  .post(
+    "/import/preview",
+    async ({ body, query, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await billsImportService.preview(body.file, query.billingType ?? "standard", currentUser));
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to read the bills file") };
+      }
+    },
+    { body: t.Object({ file: t.File() }), query: importQuery, requireRole: ["super_admin", "admin"] },
+  )
+  .post(
+    "/import/validate-row",
+    async ({ body, query, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await billsImportService.validateRow(body.data, query.billingType ?? "standard", currentUser));
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to check the row") };
+      }
+    },
+    { body: t.Object({ data: importRow }), query: importQuery, requireRole: ["super_admin", "admin"] },
+  )
+  .post(
+    "/import/confirm",
+    async ({ body, query, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await billsImportService.confirm(body.validRows, query.billingType ?? "standard", currentUser), "Bills imported");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to import the bills") };
+      }
+    },
+    { body: t.Object({ validRows: t.Array(t.Composite([t.Object({ rowNumber: t.Number() }), importRow]), { maxItems: 2000 }) }), query: importQuery, requireRole: ["super_admin", "admin"] },
+  )
   .post(
     "/",
     ({ body, currentUser, set }) => billsController.create({ body, currentUser, set }),
