@@ -70,6 +70,11 @@ export const clientBillingRoutes = new Elysia({ prefix: "/client-billing" })
         body: openingBillSchema,
         requireRole: ADMINS,
       })
+      .post("/bills/import", ({ params, body, currentUser, set }) => run(set, "Unable to import the Excel bill", () => service.importBill(params.projectId, body, currentUser as AuthTokenPayload), "Excel bill imported"), {
+        params: project,
+        body: t.Object({ items: sorBodySchema.properties.items, sivs: t.Optional(t.Array(sivBodySchema, { maxItems: 500 })), opening: openingBillSchema }),
+        requireRole: ADMINS,
+      })
       .post("/bills", ({ params, body, currentUser, set }) => run(set, "Unable to create the RA bill", () => service.createBill(params.projectId, body, currentUser as AuthTokenPayload), "RA bill created"), {
         params: project,
         body: raBillBodySchema,

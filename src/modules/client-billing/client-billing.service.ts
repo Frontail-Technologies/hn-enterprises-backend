@@ -59,6 +59,60 @@ export type RaBillInput = {
 export type CompanyDetails = { name?: string; address?: string; pan?: string; gstin?: string; signatory?: string };
 
 const blank = (value: string | undefined) => (value === undefined ? undefined : value.trim() || null);
+
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+type OpeningBillInput = RaBillInput & { sequence: number; snapshot: Record<string, unknown>; totals: { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number } };
+
+/** Replaces the project's schedule of rates. */
+async function writeSor(tx: Tx, projectId: string, items: SorItemInput[]) {
+  await tx.delete(clientSorItems).where(eq(clientSorItems.projectId, projectId));
+  if (items.length)
+    await tx.insert(clientSorItems).values(
+      items.map((item, index) => ({
+        projectId,
+        sortOrder: index,
+        code: item.code.trim(),
+        title: item.title.trim(),
+        description: blank(item.description) ?? null,
+        unit: blank(item.unit) ?? null,
+        sorQty: num(item.sorQty) ?? null,
+        roQty: num(item.roQty) ?? null,
+        rate: num(item.rate) ?? null,
+        breakups: item.breakups ?? [],
+      })),
+    );
+}
+
+/**
+ * The last Excel bill as a submitted bill (its cumulative figures are the next bill's "previous"). An
+ * earlier import of the same number is replaced; a bill made in the app with that number is kept.
+ */
+async function writeOpeningBill(tx: Tx, projectId: string, input: OpeningBillInput, viewer: AuthTokenPayload) {
+  const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
+  const [taken] = await tx.select({ id: clientRaBills.id, status: clientRaBills.status, snapshot: clientRaBills.snapshot }).from(clientRaBills).where(and(eq(clientRaBills.projectId, projectId), eq(clientRaBills.sequence, input.sequence))).limit(1);
+  if (taken && !(taken.snapshot as { imported?: boolean } | null)?.imported) throw new Error(`RA bill no. ${input.sequence} already exists in the app (${taken.status}); delete it first or import a later bill`);
+  const values = {
+    projectId,
+    sequence: input.sequence,
+    raNo: input.raNo.trim(),
+    periodFrom: input.periodFrom,
+    periodTo: input.periodTo,
+    invoiceNo: blank(input.invoiceNo) ?? null,
+    invoiceDate: blank(input.invoiceDate) ?? null,
+    status: "submitted" as const,
+    snapshot: input.snapshot,
+    totalExclGst: money(input.totals.totalExclGst),
+    gst: money(input.totals.gst),
+    totalInclGst: money(input.totals.totalInclGst),
+    netPayable: money(input.totals.netPayable),
+    submittedAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const [row] = taken
+    ? await tx.update(clientRaBills).set(values).where(eq(clientRaBills.id, taken.id)).returning()
+    : await tx.insert(clientRaBills).values({ ...values, createdBy: viewer.id }).returning();
+  return row;
+}
 const num = (value: number | null | undefined) => (value === undefined ? undefined : value === null ? null : String(value));
 /** Only whole numbers above 0 are kept in counts / quantities. */
 const positive = (record: Record<string, number> | undefined) =>
@@ -344,26 +398,37 @@ export const clientBillingService = {
   /** Replaces the whole schedule (the editor's save, or an import of the last Excel bill). */
   async saveSor(projectId: string, items: SorItemInput[], viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
-    await getDb().transaction(async (tx) => {
-      await tx.delete(clientSorItems).where(eq(clientSorItems.projectId, projectId));
-      if (items.length)
-        await tx.insert(clientSorItems).values(
-          items.map((item, index) => ({
-            projectId,
-            sortOrder: index,
-            code: item.code.trim(),
-            title: item.title.trim(),
-            description: blank(item.description) ?? null,
-            unit: blank(item.unit) ?? null,
-            sorQty: num(item.sorQty) ?? null,
-            roQty: num(item.roQty) ?? null,
-            rate: num(item.rate) ?? null,
-            breakups: item.breakups ?? [],
-          })),
-        );
-    });
+    await getDb().transaction((tx) => writeSor(tx, projectId, items));
     await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Saved SOR", recordId: projectId, projectId, description: `Schedule of rates saved (${items.length} items)` });
     return this.sor(projectId, viewer);
+  },
+
+  /**
+   * Import of the last Excel bill: its schedule of rates and the bill itself as the opening bill, in
+   * one transaction (nothing is replaced when the bill can't be saved, e.g. its number is taken).
+   */
+  async importBill(projectId: string, input: { items: SorItemInput[]; sivs?: SivInput[]; opening: OpeningBillInput }, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    let sivsAdded = 0;
+    const row = await getDb().transaction(async (tx) => {
+      await writeSor(tx, projectId, input.items);
+      // The client's SIV rows: added unless the same voucher (no, date, quantities) is there already.
+      if (input.sivs?.length) {
+        const existing = await tx.select({ sivNo: projectSivs.sivNo, date: projectSivs.date, quantities: projectSivs.quantities }).from(projectSivs).where(eq(projectSivs.projectId, projectId));
+        const seen = new Set(existing.map((siv) => `${siv.sivNo.trim()}|${siv.date ?? ""}|${JSON.stringify(siv.quantities ?? {})}`));
+        const fresh = input.sivs.filter((siv) => {
+          const key = `${siv.sivNo.trim()}|${blank(siv.date) ?? ""}|${JSON.stringify(positive(siv.quantities) ?? {})}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        if (fresh.length) await tx.insert(projectSivs).values(fresh.map((siv) => ({ projectId, date: blank(siv.date) ?? null, sivNo: siv.sivNo.trim(), quantities: positive(siv.quantities) ?? {}, remarks: blank(siv.remarks) ?? null, createdBy: viewer.id })));
+        sivsAdded = fresh.length;
+      }
+      return writeOpeningBill(tx, projectId, input.opening, viewer);
+    });
+    await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Imported Excel bill", recordId: row?.id, projectId, description: `Schedule of rates (${input.items.length} items), ${sivsAdded} SIVs and opening bill ${input.opening.raNo} imported from Excel` });
+    return row;
   },
 
   // ---- RA bills ----
@@ -530,35 +595,9 @@ export const clientBillingService = {
   },
 
   /** Saves the last Excel bill (imported) as a submitted bill without a ledger row: the opening balances. */
-  async saveOpeningBill(
-    projectId: string,
-    input: RaBillInput & { sequence: number; snapshot: Record<string, unknown>; totals: { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number } },
-    viewer: AuthTokenPayload,
-  ) {
+  async saveOpeningBill(projectId: string, input: OpeningBillInput, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
-    const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
-    const [taken] = await getDb().select({ id: clientRaBills.id, status: clientRaBills.status, snapshot: clientRaBills.snapshot }).from(clientRaBills).where(and(eq(clientRaBills.projectId, projectId), eq(clientRaBills.sequence, input.sequence))).limit(1);
-    if (taken && !(taken.snapshot as { imported?: boolean } | null)?.imported) throw new Error(`RA bill no. ${input.sequence} already exists in the app`);
-    const values = {
-      projectId,
-      sequence: input.sequence,
-      raNo: input.raNo.trim(),
-      periodFrom: input.periodFrom,
-      periodTo: input.periodTo,
-      invoiceNo: blank(input.invoiceNo) ?? null,
-      invoiceDate: blank(input.invoiceDate) ?? null,
-      status: "submitted" as const,
-      snapshot: input.snapshot,
-      totalExclGst: money(input.totals.totalExclGst),
-      gst: money(input.totals.gst),
-      totalInclGst: money(input.totals.totalInclGst),
-      netPayable: money(input.totals.netPayable),
-      submittedAt: new Date(),
-      updatedAt: new Date(),
-    };
-    const [row] = taken
-      ? await getDb().update(clientRaBills).set(values).where(eq(clientRaBills.id, taken.id)).returning()
-      : await getDb().insert(clientRaBills).values({ ...values, createdBy: viewer.id }).returning();
+    const row = await getDb().transaction((tx) => writeOpeningBill(tx, projectId, input, viewer));
     await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Imported opening bill", recordId: row?.id, projectId, description: `Opening bill ${input.raNo} imported from Excel` });
     return row;
   },
