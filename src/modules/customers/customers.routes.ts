@@ -9,6 +9,7 @@ import type { AuthTokenPayload } from "@types";
 import { errorMessage, ok, statusFromError } from "@utils";
 import { meterScanService } from "./meter-scan.service";
 import { gcImportBodySchema, importGcData } from "./customer-gc-import";
+import { giImportBodySchema, importGiData } from "./customer-gi-import";
 import { customersService } from "./customers.service";
 import { fieldCustomerBodySchema } from "./customers.schema";
 import { customersController, customersBulkController } from "./customers.controller";
@@ -310,6 +311,20 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
       }
     },
     { params: t.Object({ projectId: t.String() }), body: gcImportBodySchema, requireRole: ["super_admin", "admin"] },
+  )
+  // Project → GI & Laying → Import (the client's INDIVIDUAL SUMMARY SHEET): dry run, then the import.
+  .post(
+    "/gi-import/:projectId",
+    async ({ params, body, currentUser, set }) => {
+      try {
+        if (!currentUser) throw new Error("Authentication required");
+        return ok(await importGiData(params.projectId, body, currentUser), body.dryRun ? "GI data checked" : "GI data imported");
+      } catch (error) {
+        set.status = statusFromError(error);
+        return { success: false, message: errorMessage(error, "Unable to import the GI data") };
+      }
+    },
+    { params: t.Object({ projectId: t.String() }), body: giImportBodySchema, requireRole: ["super_admin", "admin"] },
   )
   // Bulk operations (§15) - static paths, registered ahead of any future
   // dynamic collision risk even though Elysia already prioritizes static
