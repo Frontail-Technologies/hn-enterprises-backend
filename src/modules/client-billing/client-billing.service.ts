@@ -20,6 +20,7 @@ import {
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
+import { inventorySivs, withInventorySivs } from "./inventory-sivs";
 import type { AuthTokenPayload } from "@types";
 
 const COMPANY_KEY = "company";
@@ -357,7 +358,11 @@ export const clientBillingService = {
   // ---- SIVs ----
   async listSivs(projectId: string, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
-    return getDb().select().from(projectSivs).where(eq(projectSivs.projectId, projectId)).orderBy(asc(projectSivs.date), asc(projectSivs.createdAt));
+    const [typed, inventory] = await Promise.all([
+      getDb().select().from(projectSivs).where(eq(projectSivs.projectId, projectId)).orderBy(asc(projectSivs.date), asc(projectSivs.createdAt)),
+      inventorySivs(projectId),
+    ]);
+    return withInventorySivs(typed, inventory);
   },
   async createSiv(projectId: string, input: SivInput, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
@@ -530,10 +535,11 @@ export const clientBillingService = {
       .innerJoin(mdpeLines, eq(mdpeLines.id, hddShots.lineId))
       .where(eq(hddShots.projectId, bill.projectId))
       .orderBy(asc(hddShots.date), asc(hddShots.shotNo));
-    const [sor, markers, sivs, company] = await Promise.all([
+    const [sor, markers, typedSivs, inventory, company] = await Promise.all([
       db.select().from(clientSorItems).where(eq(clientSorItems.projectId, bill.projectId)).orderBy(asc(clientSorItems.sortOrder)),
       db.select().from(projectMarkers).where(eq(projectMarkers.projectId, bill.projectId)).orderBy(asc(projectMarkers.date)),
       db.select().from(projectSivs).where(eq(projectSivs.projectId, bill.projectId)).orderBy(asc(projectSivs.date)),
+      inventorySivs(bill.projectId),
       this.company(),
     ]);
     // The shots' station marks (markers, chambers, valves) instead of their whole plan.
@@ -541,6 +547,7 @@ export const clientBillingService = {
       ...shot,
       marks: ((plan as { stations?: { mark?: string; markSize?: string }[] } | null)?.stations ?? []).filter((station) => station.mark).map((station) => ({ mark: station.mark as string, size: station.markSize?.trim() ?? "" })),
     }));
+    const sivs = withInventorySivs(typedSivs, inventory);
     return { bill, project, company, previous: previous ?? null, sor, shots: withMarks, markers, sivs };
   },
 
