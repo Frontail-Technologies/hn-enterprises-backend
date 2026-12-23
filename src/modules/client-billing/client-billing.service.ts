@@ -536,22 +536,72 @@ export const clientBillingService = {
   },
   async updateBill(id: string, input: Partial<RaBillInput>, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
-    assertDraft(bill);
-    const [row] = await getDb()
-      .update(clientRaBills)
-      .set({
-        ...(input.sequence !== undefined ? { sequence: input.sequence } : {}),
-        ...(input.raNo !== undefined ? { raNo: input.raNo.trim() } : {}),
-        ...(input.periodFrom !== undefined ? { periodFrom: input.periodFrom } : {}),
-        ...(input.periodTo !== undefined ? { periodTo: input.periodTo } : {}),
-        ...(input.invoiceNo !== undefined ? { invoiceNo: blank(input.invoiceNo) } : {}),
-        ...(input.invoiceDate !== undefined ? { invoiceDate: blank(input.invoiceDate) } : {}),
-        ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(clientRaBills.id, id))
-      .returning();
-    return row;
+    if (bill.status === "draft") {
+      const [row] = await getDb()
+        .update(clientRaBills)
+        .set({
+          ...(input.sequence !== undefined ? { sequence: input.sequence } : {}),
+          ...(input.raNo !== undefined ? { raNo: input.raNo.trim() } : {}),
+          ...(input.periodFrom !== undefined ? { periodFrom: input.periodFrom } : {}),
+          ...(input.periodTo !== undefined ? { periodTo: input.periodTo } : {}),
+          ...(input.invoiceNo !== undefined ? { invoiceNo: blank(input.invoiceNo) } : {}),
+          ...(input.invoiceDate !== undefined ? { invoiceDate: blank(input.invoiceDate) } : {}),
+          ...(input.overrides !== undefined ? { overrides: input.overrides } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(clientRaBills.id, id))
+        .returning();
+      return row;
+    }
+    // A submitted / imported bill: only its details (no., period, invoice) can be corrected - not its figures -
+    // unless it is locked. Its Payments row and its frozen sheets get the new details too.
+    if (input.overrides !== undefined || input.sequence !== undefined) throw new Error("This RA bill is submitted. Reopen it to change its figures.");
+    await assertUnlocked(bill);
+    const next = {
+      raNo: input.raNo !== undefined ? input.raNo.trim() : bill.raNo,
+      periodFrom: input.periodFrom ?? bill.periodFrom,
+      periodTo: input.periodTo ?? bill.periodTo,
+      invoiceNo: input.invoiceNo !== undefined ? (blank(input.invoiceNo) ?? null) : bill.invoiceNo,
+      invoiceDate: input.invoiceDate !== undefined ? (blank(input.invoiceDate) ?? null) : bill.invoiceDate,
+    };
+    if (!next.raNo) throw new Error("RA bill no. is required");
+    const dotted = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join(".") : "");
+    const snapshot = { ...((bill.snapshot ?? {}) as Record<string, unknown>) };
+    const view = snapshot.view as { header?: Record<string, unknown> } | undefined;
+    if (view?.header)
+      snapshot.view = {
+        ...view,
+        header: { ...view.header, raNo: next.raNo, invoiceNo: next.invoiceNo ?? "", invoiceDate: dotted(next.invoiceDate), periodText: `${dotted(next.periodFrom)} TO ${dotted(next.periodTo)}` },
+      };
+    return getDb().transaction(async (tx) => {
+      if (bill.ledgerBillId) {
+        const billNumber = next.invoiceNo?.trim() || next.raNo;
+        const [clash] = await tx
+          .select({ id: bills.id })
+          .from(bills)
+          .where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, normalizeKey(billNumber))))
+          .limit(1);
+        if (clash && clash.id !== bill.ledgerBillId) throw new Error(`Client bill ${billNumber} already exists`);
+        await tx
+          .update(bills)
+          .set({
+            billNumber,
+            normalizedBillNumber: normalizeKey(billNumber),
+            billDate: next.invoiceDate ? new Date(next.invoiceDate) : undefined,
+            remarks: `${next.raNo} (${next.periodFrom} to ${next.periodTo})`,
+            updatedBy: viewer.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(bills.id, bill.ledgerBillId));
+      }
+      const [row] = await tx
+        .update(clientRaBills)
+        .set({ ...next, snapshot, updatedAt: new Date() })
+        .where(eq(clientRaBills.id, id))
+        .returning();
+      await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Edited RA bill", recordId: id, projectId: bill.projectId, description: `RA bill ${next.raNo}: details corrected` });
+      return row;
+    });
   },
   async deleteBill(id: string, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
