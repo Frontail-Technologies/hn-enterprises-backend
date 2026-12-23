@@ -20,6 +20,7 @@ import {
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
+import { BILL_STATUS_SQL, NET_PAYABLE_SQL, PENDING_SQL } from "@modules/bills/bills.service";
 import { inventorySivs, withInventorySivs } from "./inventory-sivs";
 import type { AuthTokenPayload } from "@types";
 
@@ -482,7 +483,26 @@ export const clientBillingService = {
   // ---- RA bills ----
   async listBills(projectId: string, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
-    return getDb().select().from(clientRaBills).where(eq(clientRaBills.projectId, projectId)).orderBy(desc(clientRaBills.sequence));
+    // Each bill with its Payments figures (received, still to receive, status), so payments are kept on the RA bill.
+    const rows = await getDb()
+      .select({
+        bill: clientRaBills,
+        received: bills.paidAmount,
+        netReceivable: NET_PAYABLE_SQL,
+        pending: PENDING_SQL,
+        paymentStatus: BILL_STATUS_SQL,
+        ledgerLocked: bills.lockedAt,
+      })
+      .from(clientRaBills)
+      .leftJoin(bills, eq(bills.id, clientRaBills.ledgerBillId))
+      .where(eq(clientRaBills.projectId, projectId))
+      .orderBy(desc(clientRaBills.sequence));
+    return rows.map(({ bill, received, netReceivable, pending, paymentStatus, ledgerLocked }) => ({
+      ...bill,
+      payment: bill.ledgerBillId
+        ? { received: Number(received ?? 0), netReceivable: Number(netReceivable ?? 0), pending: Number(pending ?? 0), status: paymentStatus, locked: Boolean(ledgerLocked) }
+        : null,
+    }));
   },
   async createBill(projectId: string, input: RaBillInput, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
