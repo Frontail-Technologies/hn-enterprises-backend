@@ -62,7 +62,49 @@ export type CompanyDetails = { name?: string; address?: string; pan?: string; gs
 const blank = (value: string | undefined) => (value === undefined ? undefined : value.trim() || null);
 
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
-type OpeningBillInput = RaBillInput & { sequence: number; snapshot: Record<string, unknown>; totals: { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number } };
+type BillTotalsInput = { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number; incomeTaxTds?: number; gstTds?: number; retention?: number };
+type OpeningBillInput = RaBillInput & { sequence: number; snapshot: Record<string, unknown>; totals: BillTotalsInput };
+
+const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
+
+/**
+ * The bill's row in Payments (bills, type client): amount excl. GST + GST, less what the client deducts
+ * (income tax TDS, GST TDS, retention as "hold"), so its pending amount is the bill's net payable.
+ */
+async function writeLedger(
+  tx: Tx,
+  bill: { projectId: string; raNo: string; invoiceNo?: string | null; invoiceDate?: string | null; periodFrom: string; periodTo: string; ledgerBillId?: string | null },
+  totals: BillTotalsInput,
+  viewer: AuthTokenPayload,
+) {
+  const billNumber = bill.invoiceNo?.trim() || bill.raNo;
+  const ledger = {
+    projectId: bill.projectId,
+    billNumber,
+    normalizedBillNumber: normalizeKey(billNumber),
+    billType: "client" as const,
+    billDate: bill.invoiceDate ? new Date(bill.invoiceDate) : new Date(),
+    totalAmount: money(totals.totalExclGst),
+    tax: money(totals.gst),
+    tdsIncome: money(Math.max(0, totals.incomeTaxTds ?? 0)),
+    tdsGst: money(Math.max(0, totals.gstTds ?? 0)),
+    holdAmount: money(Math.max(0, totals.retention ?? 0)),
+    status: "submitted" as const,
+    remarks: `${bill.raNo} (${bill.periodFrom} to ${bill.periodTo})`,
+    updatedBy: viewer.id,
+    updatedAt: new Date(),
+  };
+  // The ledger row this bill made before, else one with the same bill no. (an earlier import of it).
+  const [existing] = bill.ledgerBillId
+    ? await tx.select({ id: bills.id }).from(bills).where(eq(bills.id, bill.ledgerBillId)).limit(1)
+    : await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, ledger.normalizedBillNumber))).limit(1);
+  if (existing) {
+    await tx.update(bills).set(ledger).where(eq(bills.id, existing.id));
+    return existing.id;
+  }
+  const [created] = await tx.insert(bills).values({ ...ledger, createdBy: viewer.id }).returning({ id: bills.id });
+  return created?.id ?? null;
+}
 
 /** Replaces the project's schedule of rates. */
 async function writeSor(tx: Tx, projectId: string, items: SorItemInput[]) {
@@ -89,8 +131,7 @@ async function writeSor(tx: Tx, projectId: string, items: SorItemInput[]) {
  * earlier import of the same number is replaced; a bill made in the app with that number is kept.
  */
 async function writeOpeningBill(tx: Tx, projectId: string, input: OpeningBillInput, viewer: AuthTokenPayload) {
-  const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
-  const [taken] = await tx.select({ id: clientRaBills.id, status: clientRaBills.status, snapshot: clientRaBills.snapshot }).from(clientRaBills).where(and(eq(clientRaBills.projectId, projectId), eq(clientRaBills.sequence, input.sequence))).limit(1);
+  const [taken] = await tx.select({ id: clientRaBills.id, status: clientRaBills.status, snapshot: clientRaBills.snapshot, ledgerBillId: clientRaBills.ledgerBillId }).from(clientRaBills).where(and(eq(clientRaBills.projectId, projectId), eq(clientRaBills.sequence, input.sequence))).limit(1);
   if (taken && !(taken.snapshot as { imported?: boolean } | null)?.imported) throw new Error(`RA bill no. ${input.sequence} already exists in the app (${taken.status}); delete it first or import a later bill`);
   const values = {
     projectId,
@@ -109,9 +150,11 @@ async function writeOpeningBill(tx: Tx, projectId: string, input: OpeningBillInp
     submittedAt: new Date(),
     updatedAt: new Date(),
   };
+  // Its row in Payments, so what the client pays against it can be entered there.
+  const ledgerBillId = await writeLedger(tx, { projectId, raNo: values.raNo, invoiceNo: values.invoiceNo, invoiceDate: values.invoiceDate, periodFrom: values.periodFrom, periodTo: values.periodTo, ledgerBillId: taken?.ledgerBillId }, input.totals, viewer);
   const [row] = taken
-    ? await tx.update(clientRaBills).set(values).where(eq(clientRaBills.id, taken.id)).returning()
-    : await tx.insert(clientRaBills).values({ ...values, createdBy: viewer.id }).returning();
+    ? await tx.update(clientRaBills).set({ ...values, ledgerBillId }).where(eq(clientRaBills.id, taken.id)).returning()
+    : await tx.insert(clientRaBills).values({ ...values, ledgerBillId, createdBy: viewer.id }).returning();
   return row;
 }
 const num = (value: number | null | undefined) => (value === undefined ? undefined : value === null ? null : String(value));
@@ -552,35 +595,17 @@ export const clientBillingService = {
   },
 
   /** Freezes the bill (its tabs and cumulative lines) and puts it in the Client Billing ledger. */
-  async submitBill(id: string, input: { snapshot: Record<string, unknown>; totals: { totalExclGst: number; gst: number; totalInclGst: number; netPayable: number } }, viewer: AuthTokenPayload) {
+  async submitBill(id: string, input: { snapshot: Record<string, unknown>; totals: BillTotalsInput }, viewer: AuthTokenPayload) {
     const bill = await billOrThrow(id, viewer);
     assertDraft(bill);
     const db = getDb();
-    const billNumber = bill.invoiceNo?.trim() || bill.raNo;
-    const money = (value: number) => (Math.round(value * 100) / 100).toFixed(2);
     return db.transaction(async (tx) => {
-      const ledger = {
-        projectId: bill.projectId,
-        billNumber,
-        normalizedBillNumber: normalizeKey(billNumber),
-        billType: "client" as const,
-        billDate: bill.invoiceDate ? new Date(bill.invoiceDate) : new Date(),
-        totalAmount: money(input.totals.totalInclGst),
-        tax: money(input.totals.gst),
-        status: "submitted" as const,
-        remarks: `${bill.raNo} (${bill.periodFrom} to ${bill.periodTo})`,
-        updatedBy: viewer.id,
-        updatedAt: new Date(),
-      };
-      let ledgerBillId = bill.ledgerBillId;
-      if (ledgerBillId) {
-        await tx.update(bills).set(ledger).where(eq(bills.id, ledgerBillId));
-      } else {
-        const [clash] = await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, ledger.normalizedBillNumber))).limit(1);
+      const billNumber = bill.invoiceNo?.trim() || bill.raNo;
+      if (!bill.ledgerBillId) {
+        const [clash] = await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, normalizeKey(billNumber)))).limit(1);
         if (clash) throw new Error(`Client bill ${billNumber} already exists in Client Billing`);
-        const [created] = await tx.insert(bills).values({ ...ledger, createdBy: viewer.id }).returning({ id: bills.id });
-        ledgerBillId = created?.id ?? null;
       }
+      const ledgerBillId = await writeLedger(tx, bill, input.totals, viewer);
       const [row] = await tx
         .update(clientRaBills)
         .set({
@@ -601,7 +626,7 @@ export const clientBillingService = {
     });
   },
 
-  /** Saves the last Excel bill (imported) as a submitted bill without a ledger row: the opening balances. */
+  /** Saves the last Excel bill (imported) as a submitted bill (the opening balances), with its row in Payments. */
   async saveOpeningBill(projectId: string, input: OpeningBillInput, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
     const row = await getDb().transaction((tx) => writeOpeningBill(tx, projectId, input, viewer));

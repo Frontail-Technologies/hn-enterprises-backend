@@ -66,9 +66,20 @@ export const raBillBodySchema = t.Object({
 
 export const raBillPatchSchema = t.Partial(raBillBodySchema);
 
+/** A bill's totals; the deductions (this bill's TDS, GST TDS, retention less release) go to the Payments ledger. */
+const totalsSchema = t.Object({
+  totalExclGst: t.Number(),
+  gst: t.Number(),
+  totalInclGst: t.Number(),
+  netPayable: t.Number(),
+  incomeTaxTds: t.Optional(t.Number()),
+  gstTds: t.Optional(t.Number()),
+  retention: t.Optional(t.Number()),
+});
+
 export const raBillSubmitSchema = t.Object({
   snapshot: t.Record(t.String(), t.Any()),
-  totals: t.Object({ totalExclGst: t.Number(), gst: t.Number(), totalInclGst: t.Number(), netPayable: t.Number() }),
+  totals: totalsSchema,
 });
 
 /** The last bill made in Excel, saved as a submitted bill so the app's next bill carries on from it. */
@@ -80,7 +91,7 @@ export const openingBillSchema = t.Object({
   invoiceNo: text(120),
   invoiceDate: date,
   snapshot: t.Record(t.String(), t.Any()),
-  totals: t.Object({ totalExclGst: t.Number(), gst: t.Number(), totalInclGst: t.Number(), netPayable: t.Number() }),
+  totals: totalsSchema,
 });
 
 export const companyBodySchema = t.Object({
