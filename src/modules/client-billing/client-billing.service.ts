@@ -20,6 +20,7 @@ import {
 import { normalizeKey } from "@modules/master-import/master-import.mapper";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
+import { R2_PUBLIC_URL } from "@constants";
 import { BILL_STATUS_SQL, NET_PAYABLE_SQL, PENDING_SQL } from "@modules/bills/bills.service";
 import { inventorySivs, withInventorySivs } from "./inventory-sivs";
 import type { AuthTokenPayload } from "@types";
@@ -353,6 +354,21 @@ export const clientBillingService = {
   },
 
   // ---- Markers ----
+  /**
+   * The project's bill template (the client's Excel saved at import), read here so the browser can
+   * load it (the file host sends no CORS headers). Only files on our own storage are read.
+   */
+  async billTemplate(projectId: string, viewer: AuthTokenPayload) {
+    await assertProjectAccess(viewer, projectId);
+    const [project] = await getDb().select({ contract: projects.contract }).from(projects).where(eq(projects.id, projectId)).limit(1);
+    const url = (project?.contract as { billTemplate?: { url?: string } } | null)?.billTemplate?.url;
+    if (!url) throw new Error("Bill template not found");
+    const base = R2_PUBLIC_URL?.replace(/\/$/, "");
+    if (!base || !url.startsWith(`${base}/`)) throw new Error("The bill template is not on the app's file storage");
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Couldn't read the bill template");
+    return new Uint8Array(await response.arrayBuffer());
+  },
   async listMarkers(projectId: string, viewer: AuthTokenPayload) {
     await assertProjectAccess(viewer, projectId);
     return getDb().select().from(projectMarkers).where(eq(projectMarkers.projectId, projectId)).orderBy(asc(projectMarkers.date), asc(projectMarkers.createdAt));

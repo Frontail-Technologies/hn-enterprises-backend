@@ -35,6 +35,8 @@ export const projectContractSchema = t.Object({
   incomeTaxTdsPercent: percent,
   gstTdsPercent: percent,
   retentionPercent: percent,
+  /** The client's own Excel bill (the last one imported): the template every RA bill is printed from. */
+  billTemplate: t.Optional(t.Object({ url: t.String({ maxLength: 1000 }), fileName: text(300), raNo: text(120), savedAt: text(40) })),
 });
 
 export const createProjectBodySchema = t.Object({
