@@ -102,6 +102,8 @@ export const paramsSchema = t.Object({
   reamingHole: paramText,
   carrierPipe: paramText,
   machineName: paramText,
+  /** How the pipe was laid: drilled (HDD) or open cut (trench, no bore on the depth graph). */
+  method: t.Optional(t.Union([t.Literal("hdd"), t.Literal("open_cut")])),
 });
 
 export const landmarkSchema = t.Object({
