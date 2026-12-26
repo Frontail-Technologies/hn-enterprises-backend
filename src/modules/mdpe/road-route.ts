@@ -4,6 +4,7 @@ import { ROAD_ROUTER_URL } from "@constants";
  * The road between an HDD shot's entry and exit pits, from an OSRM router (ROAD_ROUTER_URL), for the
  * shot sheet's "Road Layout (Map)" page. Only coordinates go in (never a URL); at most one request a
  * second leaves this server; the answer is passed on as the router gives it (geometry + junctions).
+ * Answers are kept (same pits to the 6th decimal) so reopening a shot doesn't ask the router again.
  */
 
 const USER_AGENT = "HN Enterprises CGD Admin (HDD road layout)";
@@ -19,16 +20,45 @@ async function turn() {
 
 export type RoadPoint = { lat: number; lng: number };
 
+/** Router answers by pits (newest last), at most 2,000 kept for 30 days. */
+const cache = new Map<string, { at: number; answer: unknown }>();
+const KEEP_MS = 30 * 86_400_000;
+const cacheKey = (entry: RoadPoint, exit: RoadPoint) => [entry.lat, entry.lng, exit.lat, exit.lng].map((value) => value.toFixed(6)).join(",");
+
 export async function roadRoute(entry: RoadPoint, exit: RoadPoint) {
+  const key = cacheKey(entry, exit);
+  const kept = cache.get(key);
+  if (kept && Date.now() - kept.at < KEEP_MS) return kept.answer;
+  const answer = await ask(entry, exit);
+  cache.delete(key);
+  cache.set(key, { at: Date.now(), answer });
+  if (cache.size > 2000) cache.delete(cache.keys().next().value!);
+  return answer;
+}
+
+async function ask(entry: RoadPoint, exit: RoadPoint) {
   await turn();
   const base = ROAD_ROUTER_URL.endsWith("/") ? ROAD_ROUTER_URL : `${ROAD_ROUTER_URL}/`;
   const url = `${base}${entry.lng},${entry.lat};${exit.lng},${exit.lat}?overview=full&geometries=geojson&steps=true`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A plain race as well as the abort: a router that never connects doesn't always end on abort alone.
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(Object.assign(new Error("timeout"), { name: "AbortError" }));
+    }, 10_000);
+  });
   try {
-    const response = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" }, signal: controller.signal });
-    const data = (await response.json().catch(() => ({}))) as { code?: string; routes?: { geometry?: unknown; legs?: unknown }[] };
-    if (!response.ok || data.code !== "Ok" || !data.routes?.length) throw new Error("No road found between these two points");
+    const data = await Promise.race([
+      late,
+      (async () => {
+        const response = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" }, signal: controller.signal });
+        const body = (await response.json().catch(() => ({}))) as { code?: string; routes?: { geometry?: unknown; legs?: unknown }[] };
+        return response.ok ? body : { code: "Error" };
+      })(),
+    ]);
+    if (data.code !== "Ok" || !data.routes?.length) throw new Error("No road found between these two points");
     const route = data.routes[0];
     return { code: "Ok", routes: [{ geometry: route.geometry, legs: route.legs }] };
   } catch (error) {
