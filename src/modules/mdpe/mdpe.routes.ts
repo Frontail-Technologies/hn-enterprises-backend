@@ -6,6 +6,7 @@ import { parseHddWorkbook } from "./hdd-import";
 import { lineBodySchema, shotBodySchema, shotPatchSchema } from "./mdpe.schema";
 import { mdpeService } from "./mdpe.service";
 import { mapShareToken } from "./map-share";
+import { roadRoute } from "./road-route";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 
@@ -27,8 +28,17 @@ async function run<T>(set: { status?: number | string }, fallback: string, work:
  * /mdpe-lines/:id/shots      add a shot;     /hdd-shots/:id   get / patch / delete
  * /hdd-shots/import          read the client's "HDD DRILL PATH" workbook (nothing is saved)
  */
+const latitude = t.Number({ minimum: -90, maximum: 90 });
+const longitude = t.Number({ minimum: -180, maximum: 180 });
+
 export const mdpeRoutes = new Elysia()
   .use(auth)
+  // The road between an HDD shot's pits (OSRM, one request a second): coordinates only.
+  .get(
+    "/hdd-road-route",
+    ({ query, set }) => run(set, "Unable to get the road", () => roadRoute({ lat: query.entryLat, lng: query.entryLng }, { lat: query.exitLat, lng: query.exitLng })),
+    { query: t.Object({ entryLat: t.Numeric(latitude), entryLng: t.Numeric(longitude), exitLat: t.Numeric(latitude), exitLng: t.Numeric(longitude) }), requireRole: ADMINS },
+  )
   .group("/mdpe-lines", (app) =>
     app
       .get("/", ({ query, currentUser, set }) => run(set, "Unable to load the MDPE lines", () => mdpeService.listLines(query.projectId, currentUser as AuthTokenPayload)), {

@@ -79,6 +79,16 @@ export type HddStation = {
   materialId?: string;
 };
 
+export type HddRoadRoute = {
+  points: { lat: number; lng: number }[];
+  junctions: { lat: number; lng: number; bearing: number; side: "left" | "right" }[];
+  length: number;
+  bends: { no: number; chainage: number; angle: number; side: "left" | "right" }[];
+  source: "map" | "manual";
+  entry: { lat: number; lng: number };
+  exit: { lat: number; lng: number };
+};
+
 export type HddShotPlan = {
   roadName?: string;
   roadKind?: "rcc" | "paver" | "bitumen" | "earth" | "highway";
@@ -91,6 +101,10 @@ export type HddShotPlan = {
   crossAtMetres?: number;
   /** Which edge of the road the pipe runs along (left = above on the sheet); blank = by the offsets. */
   pipeSide?: "left" | "right";
+  /** The road between the pits from the map (sheet's "Road Layout (Map)" page); never used for lengths or billing. */
+  route?: HddRoadRoute;
+  /** The "Road Layout (Map)" page on the sheet (default on). */
+  showRoadPage?: boolean;
 };
 
 /** What the line's AS GRAPH sheet prints besides its shots. */

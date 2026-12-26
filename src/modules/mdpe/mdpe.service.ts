@@ -86,6 +86,9 @@ function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
     stations: plan.stations?.length ? [...plan.stations].sort((a, b) => a.atMetres - b.atMetres) : undefined,
     pipeSide: plan.pipeSide === "left" || plan.pipeSide === "right" ? plan.pipeSide : undefined,
     crossAtMetres: plan.crossAtMetres != null && Number.isFinite(plan.crossAtMetres) && plan.crossAtMetres > 0 ? plan.crossAtMetres : undefined,
+    // The road from the map (sheet's "Road Layout (Map)" page) and its switch, kept as sent.
+    route: plan.route?.points?.length ? plan.route : undefined,
+    showRoadPage: plan.showRoadPage === false ? false : undefined,
   };
 }
 

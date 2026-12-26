@@ -104,4 +104,5 @@ export function assertRequiredEnv() {
   if (problems.length) {
     throw new Error(`Refusing to start: ${problems.join("; ")}.`);
   }
-}
+}/** OSRM road router (HDD shot "Road Layout (Map)" page). The public server is for testing only. */
+export const ROAD_ROUTER_URL = process.env.ROAD_ROUTER_URL || "https://routing.openstreetmap.de/routed-foot/route/v1/driving/";

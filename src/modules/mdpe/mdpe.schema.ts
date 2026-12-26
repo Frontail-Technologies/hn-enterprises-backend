@@ -129,6 +129,18 @@ export const stationSchema = t.Object({
   materialId: t.Optional(t.String({ maxLength: 40 })),
 });
 
+const latLng = t.Object({ lat: t.Number({ minimum: -90, maximum: 90 }), lng: t.Number({ minimum: -180, maximum: 180 }) });
+/** The road between the pits from the map (HDD sheet's "Road Layout (Map)" page); never used for lengths or billing. */
+const routeSchema = t.Object({
+  points: t.Array(latLng, { maxItems: 5000 }),
+  junctions: t.Array(t.Object({ lat: t.Number(), lng: t.Number(), bearing: t.Number(), side: t.Union([t.Literal("left"), t.Literal("right")]) }), { maxItems: 500 }),
+  length: t.Number({ minimum: 0, maximum: 1_000_000 }),
+  bends: t.Array(t.Object({ no: t.Number(), chainage: t.Number(), angle: t.Number(), side: t.Union([t.Literal("left"), t.Literal("right")]) }), { maxItems: 500 }),
+  source: t.Union([t.Literal("map"), t.Literal("manual")]),
+  entry: latLng,
+  exit: latLng,
+});
+
 export const planSchema = t.Object({
   roadName: short(120),
   roadKind: t.Optional(t.Union(["rcc", "paver", "bitumen", "earth", "highway"].map((value) => t.Literal(value)))),
@@ -139,6 +151,9 @@ export const planSchema = t.Object({
   ),
   crossAtMetres: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
   pipeSide: t.Optional(t.Union([t.Literal("left"), t.Literal("right")])),
+  route: t.Optional(routeSchema),
+  /** The "Road Layout (Map)" page on the sheet (default on). */
+  showRoadPage: t.Optional(t.Boolean()),
 });
 
 const quantity = t.Optional(t.Number({ minimum: 0, maximum: 1_000_000 }));
