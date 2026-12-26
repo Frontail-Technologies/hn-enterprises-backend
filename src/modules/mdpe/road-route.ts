@@ -23,23 +23,25 @@ export type RoadPoint = { lat: number; lng: number };
 /** Router answers by pits (newest last), at most 2,000 kept for 30 days. */
 const cache = new Map<string, { at: number; answer: unknown }>();
 const KEEP_MS = 30 * 86_400_000;
-const cacheKey = (entry: RoadPoint, exit: RoadPoint) => [entry.lat, entry.lng, exit.lat, exit.lng].map((value) => value.toFixed(6)).join(",");
+const cacheKey = (stops: RoadPoint[]) => stops.flatMap((stop) => [stop.lat, stop.lng]).map((value) => value.toFixed(6)).join(",");
 
-export async function roadRoute(entry: RoadPoint, exit: RoadPoint) {
-  const key = cacheKey(entry, exit);
+/** The road from `entry` to `exit`, through the `via` points in order (a line's road can have up to 8). */
+export async function roadRoute(entry: RoadPoint, exit: RoadPoint, via: RoadPoint[] = []) {
+  const stops = [entry, ...via, exit];
+  const key = cacheKey(stops);
   const kept = cache.get(key);
   if (kept && Date.now() - kept.at < KEEP_MS) return kept.answer;
-  const answer = await ask(entry, exit);
+  const answer = await ask(stops);
   cache.delete(key);
   cache.set(key, { at: Date.now(), answer });
   if (cache.size > 2000) cache.delete(cache.keys().next().value!);
   return answer;
 }
 
-async function ask(entry: RoadPoint, exit: RoadPoint) {
+async function ask(stops: RoadPoint[]) {
   await turn();
   const base = ROAD_ROUTER_URL.endsWith("/") ? ROAD_ROUTER_URL : `${ROAD_ROUTER_URL}/`;
-  const url = `${base}${entry.lng},${entry.lat};${exit.lng},${exit.lat}?overview=full&geometries=geojson&steps=true`;
+  const url = `${base}${stops.map((stop) => `${stop.lng},${stop.lat}`).join(";")}?overview=full&geometries=geojson&steps=true`;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A plain race as well as the abort: a router that never connects doesn't always end on abort alone.

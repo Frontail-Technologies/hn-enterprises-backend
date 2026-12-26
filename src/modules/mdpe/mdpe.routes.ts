@@ -36,8 +36,21 @@ export const mdpeRoutes = new Elysia()
   // The road between an HDD shot's pits (OSRM, one request a second): coordinates only.
   .get(
     "/hdd-road-route",
-    ({ query, set }) => run(set, "Unable to get the road", () => roadRoute({ lat: query.entryLat, lng: query.entryLng }, { lat: query.exitLat, lng: query.exitLng })),
-    { query: t.Object({ entryLat: t.Numeric(latitude), entryLng: t.Numeric(longitude), exitLat: t.Numeric(latitude), exitLng: t.Numeric(longitude) }), requireRole: ADMINS },
+    ({ query, set }) =>
+      run(set, "Unable to get the road", () => {
+        // "via": up to 8 "lat,lng" pairs split by ";" (a line's road through the points the user added).
+        const via = (query.via ?? "")
+          .split(";")
+          .filter((pair) => pair.trim())
+          .map((pair) => pair.split(",").map(Number))
+          .map(([lat, lng]) => ({ lat, lng }));
+        if (via.length > 8 || via.some(({ lat, lng }) => !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)) throw new Error("Via points must be up to 8 lat,lng pairs");
+        return roadRoute({ lat: query.entryLat, lng: query.entryLng }, { lat: query.exitLat, lng: query.exitLng }, via);
+      }),
+    {
+      query: t.Object({ entryLat: t.Numeric(latitude), entryLng: t.Numeric(longitude), exitLat: t.Numeric(latitude), exitLng: t.Numeric(longitude), via: t.Optional(t.String({ maxLength: 400 })) }),
+      requireRole: ADMINS,
+    },
   )
   .group("/mdpe-lines", (app) =>
     app

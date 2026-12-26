@@ -92,6 +92,7 @@ function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
     pipeSide: plan.pipeSide === "left" || plan.pipeSide === "right" ? plan.pipeSide : undefined,
     // Shots made after the "shorter offsets" rule carry it; older shots keep the rule they were drawn with.
     pipeSideRule: plan.pipeSideRule === "shorter" ? "shorter" : undefined,
+    gpsFromLine: plan.gpsFromLine?.entry || plan.gpsFromLine?.exit ? { ...(plan.gpsFromLine.entry ? { entry: true } : {}), ...(plan.gpsFromLine.exit ? { exit: true } : {}) } : undefined,
     crossAtMetres: plan.crossAtMetres != null && Number.isFinite(plan.crossAtMetres) && plan.crossAtMetres > 0 ? plan.crossAtMetres : undefined,
     // The road from the map (sheet's "Road Layout (Map)" page) and its switch, kept as sent.
     route: plan.route?.points?.length ? plan.route : undefined,

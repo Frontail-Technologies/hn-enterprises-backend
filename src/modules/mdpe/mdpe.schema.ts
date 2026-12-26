@@ -4,6 +4,29 @@ const short = (max = 200) => t.Optional(t.String({ maxLength: max }));
 const pipeSize = t.Optional(t.Union(["20", "32", "63", "90", "125", ""].map((value) => t.Literal(value))));
 const coordinate = t.Optional(t.Union([t.Number(), t.Null()]));
 
+const latLng = t.Object({ lat: t.Number({ minimum: -90, maximum: 90 }), lng: t.Number({ minimum: -180, maximum: 180 }) });
+/** The road between the pits from the map (HDD sheet's "Road Layout (Map)" page); never used for lengths or billing. */
+const routeSchema = t.Object({
+  points: t.Array(latLng, { maxItems: 5000 }),
+  junctions: t.Array(t.Object({ lat: t.Number(), lng: t.Number(), bearing: t.Number(), side: t.Union([t.Literal("left"), t.Literal("right")]) }), { maxItems: 500 }),
+  length: t.Number({ minimum: 0, maximum: 1_000_000 }),
+  bends: t.Array(t.Object({ no: t.Number(), chainage: t.Number(), angle: t.Number(), side: t.Union([t.Literal("left"), t.Literal("right")]) }), { maxItems: 500 }),
+  /** map: fetched for the shot; line: a piece of its line's road; manual: drawn. */
+  source: t.Union([t.Literal("map"), t.Literal("manual"), t.Literal("line")]),
+  /** The line road's via points (the road goes through them). */
+  via: t.Optional(t.Array(latLng, { maxItems: 8 })),
+  entry: latLng,
+  exit: latLng,
+});
+
+/** The line's own GPS: start / end (and via points) and the road between them, for laying shots along it. */
+const lineGpsSchema = t.Object({
+  start: t.Optional(latLng),
+  end: t.Optional(latLng),
+  via: t.Optional(t.Array(latLng, { maxItems: 8 })),
+  road: t.Optional(routeSchema),
+});
+
 export const lineBodySchema = t.Object({
   name: t.String({ minLength: 1, maxLength: 200 }),
   location: short(),
@@ -58,6 +81,7 @@ export const lineBodySchema = t.Object({
           layer: short(120),
         }),
       ),
+      gps: t.Optional(lineGpsSchema),
       pins: t.Optional(
         t.Array(
           t.Object({
@@ -130,17 +154,7 @@ export const stationSchema = t.Object({
   materialId: t.Optional(t.String({ maxLength: 40 })),
 });
 
-const latLng = t.Object({ lat: t.Number({ minimum: -90, maximum: 90 }), lng: t.Number({ minimum: -180, maximum: 180 }) });
-/** The road between the pits from the map (HDD sheet's "Road Layout (Map)" page); never used for lengths or billing. */
-const routeSchema = t.Object({
-  points: t.Array(latLng, { maxItems: 5000 }),
-  junctions: t.Array(t.Object({ lat: t.Number(), lng: t.Number(), bearing: t.Number(), side: t.Union([t.Literal("left"), t.Literal("right")]) }), { maxItems: 500 }),
-  length: t.Number({ minimum: 0, maximum: 1_000_000 }),
-  bends: t.Array(t.Object({ no: t.Number(), chainage: t.Number(), angle: t.Number(), side: t.Union([t.Literal("left"), t.Literal("right")]) }), { maxItems: 500 }),
-  source: t.Union([t.Literal("map"), t.Literal("manual")]),
-  entry: latLng,
-  exit: latLng,
-});
+
 
 export const planSchema = t.Object({
   roadName: short(120),
@@ -154,6 +168,8 @@ export const planSchema = t.Object({
   pipeSide: t.Optional(t.Union([t.Literal("left"), t.Literal("right")])),
   /** "shorter": the side with the shorter offsets (shots made since this rule); unset: the old rule. */
   pipeSideRule: t.Optional(t.Literal("shorter")),
+  /** Pit GPS filled in from the line (shown "From line, check on site" until someone types their own). */
+  gpsFromLine: t.Optional(t.Object({ entry: t.Optional(t.Boolean()), exit: t.Optional(t.Boolean()) })),
   route: t.Optional(routeSchema),
   /** The "Road Layout (Map)" page on the sheet (default on). */
   showRoadPage: t.Optional(t.Boolean()),
