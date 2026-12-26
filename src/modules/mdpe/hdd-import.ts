@@ -34,6 +34,8 @@ export type ParsedHddShot = {
   crossAtMetres: number | null;
   /** Why the sheet may not be worth importing (an older revision, copied rods...). */
   warnings: string[];
+  /** Shown with the shot but not a problem (the sheet's prefilled rows that were left out). */
+  notes?: string[];
 };
 
 const text = (value: unknown): string => {
@@ -321,19 +323,35 @@ function parseSheet(sheet: ExcelJS.Worksheet): ParsedHddShot | null {
   const angleCol = col(/angle/i);
   const depthCol = col(/depth/i);
 
+  // Rows with a Sl.No. A row between two readings with no depth is a rod whose depth is missing (kept,
+  // depth blank); the sheet's prefilled rows after the last reading (Sl.No + distance only) are not
+  // rods. Neither is dropped without a word.
+  const table = rows
+    .slice(headerIndex + 1)
+    .map((row) => ({ no: num(row[noCol] ?? ""), distance: num(row[distanceCol] ?? ""), angle: (row[angleCol] ?? "").trim(), depth: num(row[depthCol] ?? "") }))
+    .filter((row) => Number.isFinite(row.no));
+  const lastReading = table.map((row) => Number.isFinite(row.depth)).lastIndexOf(true);
   const rods: HddRod[] = [];
-  for (const row of rows.slice(headerIndex + 1)) {
-    const no = num(row[noCol] ?? "");
-    const depth = num(row[depthCol] ?? "");
-    if (!Number.isFinite(no) || !Number.isFinite(depth)) continue;
-    const distance = num(row[distanceCol] ?? "");
-    rods.push({ no, distance: Number.isFinite(distance) ? distance : no * 3, angle: (row[angleCol] ?? "").trim(), depth });
-  }
+  const blankBetween: number[] = [];
+  const leftOut: number[] = [];
+  table.forEach((row, index) => {
+    const reading = Number.isFinite(row.depth);
+    if (!reading && index > lastReading) {
+      if (Number.isFinite(row.distance)) leftOut.push(row.no);
+      return;
+    }
+    if (!reading) blankBetween.push(row.no);
+    rods.push({ no: row.no, distance: Number.isFinite(row.distance) ? row.distance : row.no * 3, angle: row.angle, depth: reading ? row.depth : null });
+  });
   const pbg = pbgHeader(rows, headerIndex);
   const isPbg = Boolean(pbg.reportNo || pbg.road || pbg.shotLength);
   if (!rods.length && !isPbg) return null;
   const warnings: string[] = [];
-  if (!rods.length) warnings.push("No rod readings on the sheet (only the plan)");
+  const nos = (list: number[]) => (list.length > 6 ? `${list[0]}–${list.at(-1)}` : list.join(", "));
+  if (!rods.length) warnings.push(leftOut.length ? `No depth on any row: ${leftOut.length} row${leftOut.length === 1 ? "" : "s"} with only a distance (Sl.No ${nos(leftOut)}) were left out` : "No rod readings on the sheet (only the plan)");
+  const notes: string[] = [];
+  if (rods.length && leftOut.length) notes.push(`${leftOut.length} row${leftOut.length === 1 ? "" : "s"} after the last depth reading had a distance but no depth (Sl.No ${nos(leftOut)}): left out`);
+  if (blankBetween.length) warnings.push(`Depth is missing on ${blankBetween.length} rod${blankBetween.length === 1 ? "" : "s"} (Sl.No ${nos(blankBetween)}): taken with the depth blank`);
   const plan = isPbg ? pbgPlan(sheet, rods, rowNumbers[headerIndex] - 1, pbg, warnings) : { landmarks: [] as HddLandmark[], crossAtMetres: null };
   const [entryLat, entryLng] = gpsOf(pbg.entryGps ?? "");
   const [exitLat, exitLng] = gpsOf(pbg.exitGps ?? "");
@@ -366,6 +384,7 @@ function parseSheet(sheet: ExcelJS.Worksheet): ParsedHddShot | null {
     landmarks: plan.landmarks,
     crossAtMetres: plan.crossAtMetres,
     warnings,
+    ...(notes.length ? { notes } : {}),
   };
 }
 
@@ -453,6 +472,7 @@ export async function parseHddWorkbook(buffer: Buffer): Promise<ParsedHddShot[]>
       target.landmarks.push(...shot.landmarks);
       if (target.crossAtMetres == null) target.crossAtMetres = shot.crossAtMetres;
       target.warnings.push(...shot.warnings.filter((warning) => !target.warnings.includes(warning)));
+      if (shot.notes?.length) target.notes = [...(target.notes ?? []), ...shot.notes];
     } else {
       shots.push(shot);
     }
