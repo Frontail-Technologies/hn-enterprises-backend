@@ -78,7 +78,8 @@ export const rodSchema = t.Object({
   no: t.Number({ minimum: 0, maximum: 10000 }),
   distance: t.Number({ minimum: 0, maximum: 100000 }),
   angle: t.String({ maxLength: 10 }),
-  depth: t.Number({ minimum: -100, maximum: 1000 }),
+  /** null: no depth read yet (blank, never stored as 0). */
+  depth: t.Union([t.Number({ minimum: -100, maximum: 1000 }), t.Null()]),
 });
 
 const paramText = t.Optional(t.String({ maxLength: 60 }));

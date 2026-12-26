@@ -6,7 +6,8 @@ import { projects } from "./project.schema";
 export type MdpePipeSize = "20" | "32" | "63" | "90" | "125";
 
 /** One drill rod of an HDD shot: where the rod ended (distance along the bore), its angle and depth. */
-export type HddRod = { no: number; distance: number; angle: string; depth: number };
+/** `depth` null: no depth read yet (blank, never 0). */
+export type HddRod = { no: number; distance: number; angle: string; depth: number | null };
 
 /** Bore parameters typed for the sheet (strings: printed as typed, blank = not given). */
 export type HddShotParams = {

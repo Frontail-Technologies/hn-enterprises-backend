@@ -72,8 +72,13 @@ async function shotOrThrow(id: string, viewer: AuthTokenPayload) {
 function cleanRods(rods: HddRod[] | undefined) {
   if (!rods) return undefined;
   return rods
-    .filter((rod) => Number.isFinite(rod.depth))
-    .map((rod, index) => ({ no: Number.isFinite(rod.no) && rod.no > 0 ? rod.no : index + 1, distance: rod.distance, angle: rod.angle.trim(), depth: rod.depth }));
+    .map((rod, index) => ({
+      no: Number.isFinite(rod.no) && rod.no > 0 ? rod.no : index + 1,
+      distance: rod.distance,
+      angle: (rod.angle ?? "").trim(),
+      // A rod with no depth read is kept with its depth blank (null), not dropped and not 0.
+      depth: rod.depth != null && Number.isFinite(rod.depth) ? rod.depth : null,
+    }));
 }
 
 function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
