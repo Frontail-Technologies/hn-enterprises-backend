@@ -85,11 +85,20 @@ function cleanPlan(plan: HddShotPlan | undefined): HddShotPlan | undefined {
     bends: plan.bends?.length ? [...plan.bends].sort((a, b) => a.atMetres - b.atMetres) : undefined,
     stations: plan.stations?.length ? [...plan.stations].sort((a, b) => a.atMetres - b.atMetres) : undefined,
     pipeSide: plan.pipeSide === "left" || plan.pipeSide === "right" ? plan.pipeSide : undefined,
+    // Shots made after the "shorter offsets" rule carry it; older shots keep the rule they were drawn with.
+    pipeSideRule: plan.pipeSideRule === "shorter" ? "shorter" : undefined,
     crossAtMetres: plan.crossAtMetres != null && Number.isFinite(plan.crossAtMetres) && plan.crossAtMetres > 0 ? plan.crossAtMetres : undefined,
     // The road from the map (sheet's "Road Layout (Map)" page) and its switch, kept as sent.
     route: plan.route?.points?.length ? plan.route : undefined,
     showRoadPage: plan.showRoadPage === false ? false : undefined,
   };
+}
+
+/** The pipe-side rule stays the one the shot was made with, whatever an editor sends back. */
+function keptSideRule(input: Partial<ShotInput>, existing: { plan: HddShotPlan | null }) {
+  const plan = input.plan !== undefined ? cleanPlan(input.plan) : undefined;
+  if (!plan) return {};
+  return { plan: { ...plan, pipeSideRule: existing.plan?.pipeSideRule === "shorter" ? ("shorter" as const) : undefined } };
 }
 
 function lineValues(input: Partial<LineInput>) {
@@ -201,6 +210,8 @@ export const mdpeService = {
         projectId: line.projectId,
         shotNo: input.shotNo.trim(),
         ...shotValues(input),
+        // Every new shot takes the pipe's side by the shorter offsets.
+        plan: { ...(cleanPlan(input.plan) ?? { landmarks: [] }), pipeSideRule: "shorter" },
         createdBy: viewer.id,
         createdByName: name,
         updatedBy: viewer.id,
@@ -215,7 +226,7 @@ export const mdpeService = {
     const existing = await shotOrThrow(id, viewer);
     const [shot] = await getDb()
       .update(hddShots)
-      .set({ ...shotValues(input), updatedBy: viewer.id, updatedByName: await viewerName(viewer.id), updatedAt: new Date() })
+      .set({ ...shotValues(input), ...keptSideRule(input, existing), updatedBy: viewer.id, updatedByName: await viewerName(viewer.id), updatedAt: new Date() })
       .where(and(eq(hddShots.id, id)))
       .returning();
     await auditService.log({ userId: viewer.id, module: "Projects", action: "Updated HDD Shot", recordId: id, projectId: existing.projectId, description: `Updated HDD shot ${shot.shotNo}` });

@@ -151,6 +151,8 @@ export const planSchema = t.Object({
   ),
   crossAtMetres: t.Optional(t.Number({ minimum: 0, maximum: 100000 })),
   pipeSide: t.Optional(t.Union([t.Literal("left"), t.Literal("right")])),
+  /** "shorter": the side with the shorter offsets (shots made since this rule); unset: the old rule. */
+  pipeSideRule: t.Optional(t.Literal("shorter")),
   route: t.Optional(routeSchema),
   /** The "Road Layout (Map)" page on the sheet (default on). */
   showRoadPage: t.Optional(t.Boolean()),
