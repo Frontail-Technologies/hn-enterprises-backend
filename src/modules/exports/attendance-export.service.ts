@@ -33,10 +33,11 @@ const SUNDAY_FILL = {
 } as unknown as ExcelJS.Fill;
 const NO_FILL = { type: "pattern", pattern: "none" } as ExcelJS.Fill;
 
-async function loadRoster(projectId?: string) {
+async function loadRoster(projectId?: string, userId?: string) {
   const db = getDb();
   const conditions = [eq(users.role, "supervisor")];
   if (projectId) conditions.push(eq(staff.assignedProjectId, projectId));
+  if (userId) conditions.push(eq(users.id, userId));
 
   const rows = await db
     .select({
@@ -93,7 +94,7 @@ export const attendanceExportService = {
     const to = period.days[period.days.length - 1]!.dateKey;
 
     const [roster, header] = await Promise.all([
-      loadRoster(query.projectId),
+      loadRoster(query.projectId, query.userId),
       loadProjectHeader(query.projectId),
     ]);
     const attendanceLookup = await loadAttendanceLookup(

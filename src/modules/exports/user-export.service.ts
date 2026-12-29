@@ -19,7 +19,8 @@ const STATUS_LABELS: Record<string, string> = {
   suspended: "Suspended",
 };
 
-const PAGE_ROLES = ["super_admin", "supervisor"] as const;
+// As the Users & Roles page lists them: Super Admin, Admin and Supervisor.
+const PAGE_ROLES = ["super_admin", "admin", "supervisor"] as const;
 
 export const userExportService = {
   async build(query: UserRegisterQuery) {

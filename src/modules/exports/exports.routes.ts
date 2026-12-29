@@ -15,7 +15,7 @@ export const exportsRoutes = new Elysia({ prefix: "/exports" })
     "/attendance",
     ({ query, set }) => exportsController.attendance({ query, set }),
     {
-      query: t.Object({ ...monthYearQuerySchema.properties, projectId: t.Optional(t.String()) }),
+      query: t.Object({ ...monthYearQuerySchema.properties, projectId: t.Optional(t.String()), userId: t.Optional(t.String()) }),
       requireRole: ["super_admin", "admin"],
     },
   )
@@ -23,7 +23,7 @@ export const exportsRoutes = new Elysia({ prefix: "/exports" })
     "/inventory/stock",
     ({ query, set }) => exportsController.inventoryStock({ query, set }),
     {
-      query: t.Object({ projectId: t.Optional(t.String()), source: materialSourceQuerySchema }),
+      query: t.Object({ projectId: t.Optional(t.String()), source: materialSourceQuerySchema, search: t.Optional(t.String()), includeArchived: t.Optional(t.String()) }),
       // Supervisors (mobile) never export; keep other projects' data out of reach.
       requireRole: ["super_admin", "admin", "viewer"],
     },
@@ -101,6 +101,7 @@ export const exportsRoutes = new Elysia({ prefix: "/exports" })
         source: materialSourceQuerySchema,
         from: t.Optional(t.String()),
         to: t.Optional(t.String()),
+        search: t.Optional(t.String()),
       }),
       // Supervisors (mobile) never export; keep other projects' data out of reach.
       requireRole: ["super_admin", "admin", "viewer"],
@@ -115,6 +116,7 @@ export const exportsRoutes = new Elysia({ prefix: "/exports" })
         source: materialSourceQuerySchema,
         plumberId: t.Optional(t.String()),
         materialId: t.Optional(t.String()),
+        search: t.Optional(t.String()),
       }),
       // Supervisors (mobile) never export; keep other projects' data out of reach.
       requireRole: ["super_admin", "admin", "viewer"],
@@ -136,6 +138,11 @@ export const exportsRoutes = new Elysia({ prefix: "/exports" })
         city: t.Optional(t.String()),
         search: t.Optional(t.String()),
         statKey: t.Optional(t.String()),
+        stage: t.Optional(t.String()),
+        month: t.Optional(t.String()),
+        year: t.Optional(t.String()),
+        columnFilters: t.Optional(t.String()),
+        tempIds: t.Optional(t.String()),
       }),
       // Supervisors (mobile) never export; keep other projects' data out of reach.
       requireRole: ["super_admin", "admin", "viewer"],

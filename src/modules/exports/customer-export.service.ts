@@ -1,12 +1,10 @@
 import ExcelJS from "exceljs";
-import { and, desc, eq, ilike, or, type SQL } from "drizzle-orm";
+import { and, desc, type SQL } from "drizzle-orm";
 import { getDb } from "@db";
 import { customers, users } from "@db/schema";
-import { customerStatCondition } from "@modules/customers/customer-completion";
+import { buildCustomerScopeConditions } from "@modules/customers/customers.service";
 import { resolveCustomerColumns } from "@modules/customers/customer-columns.service";
 import type { CustomerStatus } from "@modules/customers/customers.types";
-import { inProjects } from "@modules/projects/project-access.service";
-import { toSearchPattern } from "@utils";
 import {
   CUSTOMER_COLUMN_GETTERS,
   writeCustomerRegisterSheet,
@@ -18,24 +16,9 @@ import {
 import { buildExportFilename } from "./workbook-helpers";
 import type { CustomerRegisterQuery } from "./exports.types";
 
+/** The same filters as the customers list (search, stage, work done, column filters, TEMP IDs), so the register has what the list shows. */
 function buildWhere(query: CustomerRegisterQuery, projectIds: string[] | null): SQL | undefined {
-  const searchPattern = toSearchPattern(query.search);
-  const conditions = [
-    inProjects(customers.projectId, projectIds),
-    query.projectId ? eq(customers.projectId, query.projectId) : undefined,
-    query.siteId ? eq(customers.siteId, query.siteId) : undefined,
-    query.status ? eq(customers.status, query.status as CustomerStatus) : undefined,
-    query.city ? eq(customers.city, query.city) : undefined,
-    searchPattern
-      ? or(
-          ilike(customers.customerName, searchPattern),
-          ilike(customers.trBpNumber, searchPattern),
-          ilike(customers.mobileNumber, searchPattern),
-        )
-      : undefined,
-    query.statKey ? customerStatCondition(query.statKey) : undefined,
-  ].filter((condition): condition is SQL => Boolean(condition));
-
+  const conditions = buildCustomerScopeConditions({ ...query, status: query.status as CustomerStatus | undefined }, { projectIds });
   return conditions.length ? and(...conditions) : undefined;
 }
 

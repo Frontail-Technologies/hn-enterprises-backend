@@ -4,6 +4,14 @@ import { columnLetter } from "./workbook-helpers";
 
 export type ColType = "text" | "num" | "money" | "date" | "bool";
 
+/** The rows whose text (every column, as written) holds `search`, as the list's search box does. */
+export function rowsMatching<T>(rows: T[], columns: FlatColumn<T>[], search?: string): T[] {
+  const query = search?.trim().toLowerCase();
+  if (!query) return rows;
+  const text = (value: ExcelJS.CellValue) => (value instanceof Date ? value.toISOString().slice(0, 10) : value === null || value === undefined ? "" : String(value));
+  return rows.filter((row) => columns.map((column) => text(column.get(row, 0))).join(" ").toLowerCase().includes(query));
+}
+
 export type FlatColumn<T> = {
   header: string;
   type: ColType;

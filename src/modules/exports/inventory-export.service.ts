@@ -5,7 +5,7 @@ import { getDb } from "@db";
 import { customers, materials, plumbers, projects } from "@db/schema";
 import { computeStockStatus, materialsService } from "@modules/materials/materials.service";
 import { buildExportFilename } from "./workbook-helpers";
-import { dateOf, numOf, textOf, writeFlatRegisterSheet, type FlatColumn } from "./flat-register";
+import { dateOf, numOf, rowsMatching, textOf, writeFlatRegisterSheet, type FlatColumn } from "./flat-register";
 import type {
   InventoryConsumptionExportQuery,
   InventoryPbgConsumptionExportQuery,
@@ -64,7 +64,9 @@ function newWorkbook() {
 export const inventoryExportService = {
   async stockSheet(query: InventoryStockExportQuery) {
     const db = getDb();
-    const materialRows = await db.select().from(materials).orderBy(materials.name);
+    // As the Stock list: archived materials only with "Show archived".
+    const allMaterials = await db.select().from(materials).orderBy(materials.name);
+    const listed = query.includeArchived === "true" ? allMaterials : allMaterials.filter((material) => !material.archivedAt);
 
     const isFiltered = Boolean(query.projectId || query.source);
     const derivedBalances = isFiltered
@@ -72,7 +74,7 @@ export const inventoryExportService = {
       : [];
     const balanceByMaterialId = new Map(derivedBalances.map((row) => [row.materialId, row.balance]));
 
-    type Row = (typeof materialRows)[number];
+    type Row = (typeof listed)[number];
     const columns: FlatColumn<Row>[] = [
       { header: "S.No.", type: "num", width: 8, get: (_row, rowNumber) => rowNumber },
       { header: "Item Name", type: "text", width: 30, get: (row) => textOf(row.name) },
@@ -103,6 +105,7 @@ export const inventoryExportService = {
 
     const workbook = newWorkbook();
     const sheet = workbook.addWorksheet("Stock Sheet", { pageSetup: { orientation: "landscape" } });
+    const materialRows = rowsMatching(listed, columns, query.search);
     writeFlatRegisterSheet(sheet, columns, materialRows, { frozenCols: 1 });
 
     const projectName = await resolveProjectName(query.projectId);
@@ -375,7 +378,7 @@ export const inventoryExportService = {
 
     const workbook = newWorkbook();
     const sheet = workbook.addWorksheet("Total Issue", { pageSetup: { orientation: "landscape" } });
-    writeFlatRegisterSheet(sheet, columns, aggregatedRows, { frozenCols: 1 });
+    writeFlatRegisterSheet(sheet, columns, rowsMatching(aggregatedRows, columns, query.search), { frozenCols: 1 });
 
     const projectName = await resolveProjectName(query.projectId);
     const monthLabel = monthLabelFromRange(query.from, query.to);
@@ -412,7 +415,7 @@ export const inventoryExportService = {
 
     const workbook = newWorkbook();
     const sheet = workbook.addWorksheet("Plumber Balance", { pageSetup: { orientation: "landscape" } });
-    writeFlatRegisterSheet(sheet, columns, rows, { frozenCols: 1 });
+    writeFlatRegisterSheet(sheet, columns, rowsMatching(rows, columns, query.search), { frozenCols: 1 });
 
     const projectName = await resolveProjectName(query.projectId);
     const filename = buildExportFilename(["Plumber-Balance", projectName]);

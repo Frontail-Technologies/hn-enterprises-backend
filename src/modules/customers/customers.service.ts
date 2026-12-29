@@ -290,7 +290,7 @@ type CustomerScopeQuery = Pick<
  * added to one but not the others is exactly the kind of silent page-local/
  * dataset-wide mismatch this batch exists to close.
  */
-function buildCustomerScopeConditions(
+export function buildCustomerScopeConditions(
   query: CustomerScopeQuery,
   options: { excludeColumnFilter?: CustomerFilterColumnKey; projectIds?: string[] | null } = {},
 ) {
@@ -311,6 +311,8 @@ function buildCustomerScopeConditions(
           ilike(customers.customerName, searchPattern),
           ilike(customers.trBpNumber, searchPattern),
           ilike(customers.mobileNumber, searchPattern),
+          // The meter number too (commissioning section).
+          sql`${customers.commissioningConversion}->>'meterNo' ILIKE ${searchPattern}`,
         )
       : undefined,
     query.tempIds === "true" ? sql`${customers.normalizedTrBpNumber} LIKE 'temp-%'` : undefined,

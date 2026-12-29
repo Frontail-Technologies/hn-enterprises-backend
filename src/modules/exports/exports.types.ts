@@ -2,6 +2,8 @@ export type AttendanceExportQuery = {
   month: string;
   year: string;
   projectId?: string;
+  /** One supervisor only (the Attendance page's supervisor filter). */
+  userId?: string;
 };
 
 export type WageExportQuery = {
@@ -16,11 +18,21 @@ export type CustomerRegisterQuery = {
   city?: string;
   search?: string;
   statKey?: string;
+  stage?: string;
+  month?: string;
+  year?: string;
+  /** JSON of { column: values[] }, as the customers list sends it. */
+  columnFilters?: string;
+  tempIds?: string;
 };
 
 export type InventoryStockExportQuery = {
   projectId?: string;
   source?: "purchase" | "pbg";
+  /** The list's search box. */
+  search?: string;
+  /** "true": archived materials too (the list's "Show archived"). */
+  includeArchived?: string;
 };
 
 export type InventoryPurchaseExportQuery = {
@@ -70,6 +82,7 @@ export type InventoryTotalIssueExportQuery = {
   source?: "purchase" | "pbg";
   from?: string;
   to?: string;
+  search?: string;
 };
 
 export type InventoryPlumberBalanceExportQuery = {
@@ -77,6 +90,7 @@ export type InventoryPlumberBalanceExportQuery = {
   source?: "purchase" | "pbg";
   plumberId?: string;
   materialId?: string;
+  search?: string;
 };
 
 

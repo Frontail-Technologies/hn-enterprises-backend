@@ -499,6 +499,8 @@ const STAT_CONDITION_SQL: Record<string, string> = {
   "gc-done": `${present("progress_milestones->'gc'->>'completedAt'")} OR billing_completion->>'gcBillDone' = 'true' OR ${GC_SERVICE_LAID_SQL}`,
   commissioning: present("commissioning_conversion->>'commissioningDate'"),
   "jmr-done": "billing_completion->>'jmrDone' = 'true'",
+  // The job card is marked "Yes" on the Billing tab (older rows: true).
+  "job-card-done": "LOWER(TRIM(billing_completion->>'jobCardDone')) IN ('yes', 'true')",
   "gi-bill-done": "billing_completion->>'giBillDone' = 'true'",
   "gc-bill-done": "billing_completion->>'gcBillDone' = 'true'",
   "conversion-bill-done": "billing_completion->>'conversionBillDone' = 'true'",

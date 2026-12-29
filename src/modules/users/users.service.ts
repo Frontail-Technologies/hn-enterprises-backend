@@ -120,7 +120,7 @@ export const usersService = {
       supervisorIds ? (supervisorIds.length ? inArray(users.id, supervisorIds) : sql`false`) : undefined,
       query.status ? eq(users.status, query.status) : undefined,
       searchPattern
-        ? or(ilike(users.name, searchPattern), ilike(users.username, searchPattern), ilike(users.email, searchPattern))
+        ? or(ilike(users.name, searchPattern), ilike(users.username, searchPattern), ilike(users.email, searchPattern), ilike(users.mobile, searchPattern))
         : undefined,
     ].filter((condition): condition is NonNullable<typeof condition> => Boolean(condition));
 
