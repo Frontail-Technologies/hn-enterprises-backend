@@ -23,6 +23,7 @@ const STAT_DEFINITIONS: Record<SupervisorStatId, { label: string; suffix: string
   "conversion-done": { label: "Conversion Done", suffix: "Customers", tone: "orange" },
   "gi-done": { label: "GI Done", suffix: "Customers", tone: "blue" },
   "jmr-done": { label: "JMR Done", suffix: "Customers", tone: "blue" },
+  "job-card-done": { label: "Job Card Done", suffix: "Customers", tone: "green" },
   "gc-done": { label: "GC Done", suffix: "Customers", tone: "orange" },
   "site-expenses-done": { label: "Site Expenses Done", suffix: "Customers", tone: "red" },
   laying: { label: "Laying", suffix: "Customers", tone: "blue" },
@@ -47,6 +48,7 @@ const STAT_ORDER: SupervisorStatId[] = [
   "survey-done",
   "conversion-done",
   "gi-done",
+  "job-card-done",
   "jmr-done",
   "gc-done",
   "laying",
@@ -84,6 +86,7 @@ const CUSTOMER_STAT_KEY: Partial<Record<SupervisorStatId, string>> = {
   "conversion-done": "conversion-done",
   "total-conversion-done": "conversion-done",
   "jmr-done": "jmr-done",
+  "job-card-done": "job-card-done",
   "total-pbg-assignment": "total-pbg-assignment",
   "site-expenses-done": "site-expenses-done",
   laying: "laying-done",
@@ -272,6 +275,9 @@ function buildDetailRow(
 
     case "total-pbg-assignment":
       return { ...base, status: "Done", helper: "Submitted" };
+
+    case "job-card-done":
+      return { ...base, status: "Done", helper: customer.billingCompletion?.jmrDone ? "JMR done" : "JMR not done" };
 
     case "commissioning":
       return {

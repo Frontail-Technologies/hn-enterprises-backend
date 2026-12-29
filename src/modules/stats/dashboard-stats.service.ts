@@ -10,6 +10,7 @@ const STAT_KEYS = [
   "gc-done",
   "conversion-done",
   "jmr-done",
+  "job-card-done",
   "gi-bill-done",
   "gc-bill-done",
   "conversion-bill-done",

@@ -52,6 +52,7 @@ const WORKFLOW_METRIC_ITEMS: Array<{ key: string; label: string; helperText: str
   { key: "gi-done", label: "GI Done", helperText: "Installation / report" },
   { key: "gc-done", label: "GC Done", helperText: "GC report / evidence" },
   { key: "conversion-done", label: "Conversion Done", helperText: "Customer conversion" },
+  { key: "job-card-done", label: "Job Card Done", helperText: "Job card marked done" },
   { key: "jmr-done", label: "JMR Done", helperText: "Measurement records" },
   { key: "gi-bill-done", label: "GI Bill Done", helperText: "GI invoice completed" },
   { key: "gc-bill-done", label: "GC Bill Done", helperText: "GC invoice completed" },

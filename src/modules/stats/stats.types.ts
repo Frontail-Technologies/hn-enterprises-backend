@@ -3,6 +3,7 @@ export type SupervisorStatId =
   | "conversion-done"
   | "gi-done"
   | "jmr-done"
+  | "job-card-done"
   | "gc-done"
   | "site-expenses-done"
   | "laying"
