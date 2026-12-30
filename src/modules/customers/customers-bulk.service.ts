@@ -1,6 +1,7 @@
 import { and, count, eq, ilike, inArray, isNotNull, notInArray, or, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { customerNotes, customers, plumbers, projectSites, projects, users } from "@db/schema";
+import { customerNotes, customers, plumbers, projectSites, projects, reportBatches, users } from "@db/schema";
+import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 import { isForeignKeyViolation, toEntityInUseError, toSearchPattern } from "@utils";
 import { auditService, permissionService } from "@services";
 import type { AuthTokenPayload } from "@types";
@@ -43,6 +44,11 @@ export type CustomerBulkChanges = {
   gcBillDone?: boolean;
   conversionBillDone?: boolean;
 };
+
+export type GcDrawingAction = "remove" | "restore" | "auto";
+
+/** A customer's GC drawing is a hidden one-customer report of this kind (inputs.laneSketch), as the desktop keeps it. */
+const GC_DRAWING_KIND = "gc_drawing";
 
 const FIELD_LABELS: Record<string, string> = {
   plumberId: "Plumber",
@@ -375,6 +381,82 @@ export const customersBulkService = {
     });
 
     return { count: ids.length };
+  },
+
+  /**
+   * The customers' GC drawings (the sketch on the GC report). Removing keeps what was drawn, so
+   * `restore` brings it back; `auto` drops hand changes (kept in the recycle bin). Group reports of
+   * several customers have a drawing of their own and are not touched.
+   */
+  async bulkGcDrawing(selection: CustomerBulkSelection, action: GcDrawingAction, currentUser: AuthTokenPayload) {
+    const db = getDb();
+    const ids = await resolveSelectionIds(selection, currentUser);
+    if (!ids.length) return { count: 0 };
+    await assertNoneLocked(ids);
+
+    const done = await db.transaction(async (tx) => {
+      const people = await tx.select({ id: customers.id, name: customers.customerName, projectId: customers.projectId }).from(customers).where(inArray(customers.id, ids));
+      const projectOf = new Map(people.map((row) => [row.id, row.projectId]));
+      const stored = (
+        await tx
+          .select()
+          .from(reportBatches)
+          .where(and(eq(reportBatches.kind, GC_DRAWING_KIND), inArray(reportBatches.projectId, [...new Set(projectOf.values())])))
+      ).filter((row) => projectOf.get(row.customerIds[0] ?? "") === row.projectId);
+
+      if (action === "auto") {
+        const drop = stored.map((row) => row.id);
+        if (drop.length) {
+          await snapshotRecords(tx, "report_batch", drop, currentUser.id);
+          await tx.delete(reportBatches).where(inArray(reportBatches.id, drop));
+        }
+        return new Set(stored.map((row) => row.customerIds[0])).size;
+      }
+
+      const changed = new Set<string>();
+      for (const row of stored) {
+        const sketch = (row.inputs?.laneSketch ?? {}) as { mode?: string; objects?: unknown[] };
+        if ((sketch.mode === "none") === (action === "remove")) continue;
+        const mode = action === "remove" ? "none" : sketch.objects?.length ? "edited" : "auto";
+        await tx.update(reportBatches).set({ inputs: { ...row.inputs, laneSketch: { ...sketch, mode } }, updatedAt: new Date() }).where(eq(reportBatches.id, row.id));
+        changed.add(row.customerIds[0]);
+      }
+      if (action === "remove") {
+        const has = new Set(stored.map((row) => row.customerIds[0]));
+        const [creator] = await tx.select({ name: users.name }).from(users).where(eq(users.id, currentUser.id)).limit(1);
+        const add = people.filter((row) => !has.has(row.id));
+        for (let index = 0; index < add.length; index += 500) {
+          await tx.insert(reportBatches).values(
+            add.slice(index, index + 500).map((row) => ({
+              projectId: row.projectId,
+              templateId: "gc-report",
+              kind: GC_DRAWING_KIND,
+              name: row.name || "GC drawing",
+              customerIds: [row.id],
+              inputs: { laneSketch: { mode: "none" } },
+              createdBy: currentUser.id,
+              createdByName: creator?.name ?? null,
+            })),
+          );
+        }
+        for (const row of add) changed.add(row.id);
+      }
+      return changed.size;
+    });
+
+    if (done) {
+      const what = action === "remove" ? "Removed" : action === "restore" ? "Brought back" : "Reset to automatic";
+      await auditService.log({
+        userId: currentUser.id,
+        module: "Customers",
+        action: "Bulk Changed GC Drawing",
+        recordId: ids.length === 1 ? ids[0] : `${ids.length} customers`,
+        projectId: await resolveSharedProjectId(ids),
+        description: `${what}: the GC drawing of ${done} customer${done === 1 ? "" : "s"}`,
+        metadata: { count: done, mode: selection.mode, action },
+      });
+    }
+    return { count: done };
   },
 
   async bulkDelete(selection: CustomerBulkSelection, currentUser: AuthTokenPayload, options: CustomerDeleteOptions = {}) {

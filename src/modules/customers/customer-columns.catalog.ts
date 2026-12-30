@@ -214,3 +214,50 @@ export const CUSTOMER_COLUMN_CATALOG: CustomerColumnCatalogEntry[] = [
 ];
 
 export const CUSTOMER_COLUMN_KEYS = new Set(CUSTOMER_COLUMN_CATALOG.map((entry) => entry.key));
+
+/**
+ * The client's own customer sheet (HNGC.xlsx), left to right: the default order of the customers
+ * page and its export. `field`: a column of the sheet the app has no field for; a dynamic field of
+ * that name takes the place. His two 20 mm date pairs are one field each, shown at the first place.
+ */
+export const CLIENT_SHEET_ORDER: (string | { field: string })[] = [
+  { field: "REGISTRATION DATE" }, { field: "REGISTRATION PERSON" }, "reportNoGi", "reportNoGc", "reportNoConversion",
+  "installationDate", "commissioningDate", "pipe20LayingDate", "pipe20TestingDate", "rfcVisitDate", "conversionDate",
+  "jobCardDone", { field: "GC REPORT DONE" }, { field: "CONVERSION DONE" }, { field: "NON-CONCENT FROM DONE" }, "trBpNo",
+  "customerName", "mobileNo", "fullAddress", "projectName", "status", "scheme", "connectionType", "plumberName", "meterNo",
+  "regulatorPressure", "regulatorNo", "meterType", "meterReading", "tfToRegulator", "inlet", "outlet", "totalGiPipeHalfInch",
+  "giPipeThreeQuarterInch", "giPipeOneInch", "commonRiserLength", "isolationValveHalfInch", "isolationValveThreeQuarterInch",
+  "isolationValveOneInch", "applianceValveHalfInch", "regulator6BarTo100Mbar", "regulator6BarTo21Mbar",
+  "regulator100MbarTo21Mbar", "warningPlate", "clampHalfInch", "clamp3InchToHalfInch", "elbowHalfInch", "mfElbowHalfInch",
+  "socketHalfInch", "teeHalfInch", "nipple2Inch", "nipple3Inch", "nipple4Inch", "reducerElbowThreeQuarterToHalfInch",
+  "threeQuarterInchTo3Inch", "unionHalfInch", "plugHalfInch", "elbowThreeQuarterInch", "elbowOneInch", "teeThreeQuarterInch",
+  "teeOneInch", "socketThreeQuarterInch", "socketOneInch", "plugThreeQuarterInch", "plugOneInch", "clampThreeQuarterInch",
+  "clampOneInch", "heightClampHalfBy4Inch", "heightClampHalfBy6Inch", "meterAdapterSet", "unionThreeQuarterInch",
+  "unionOneInch", "nippleThreeQuarterBy2Inch", "nippleThreeQuarterBy3Inch", "nippleThreeQuarterBy4Inch", "nippleOneBy2Inch",
+  "nippleOneBy3Inch", "nippleOneBy4Inch", "reducerElbowOneToHalfInch", "reducerTeeThreeQuarterToOneInch",
+  "reducerTeeThreeQuarterToHalfInch", "reducerSocketOneToThreeQuarterInch", "reducerSocketOneToHalfInch", "meterClamp",
+  "extraGiAbove10Metres", "pipe20Length", "pipe20PurgingDate", "pipe32Length", "pipe63Length", "pipe90Length",
+  "pipe125Length", "fourMetresUnderGc", "fourMetresAboveGc", "tfHalfInch", "tfOneInch", "pcc", "rccNalaCrossing",
+  "paverBlocks", "malua", "hardRock", "civilRemarks", "saddle90To32Mm", "saddle90Mm", "saddle63To32Mm", "saddle32To20Mm",
+  "tee90Mm", "tee32Mm", "tee20Mm", "reducerCoupler90To63Mm", "reducerCoupler63To32Mm", "reducerCoupler32To20Mm",
+  "coupler90Mm", "coupler32Mm", "coupler20Mm", "endCap90Mm", "nippleThreeQuarterBy6Inch", "nippleOneBy5Inch",
+  "nippleOneHalfBy2Inch", "mfElbowThreeQuarterInch", "reducerCouplerThreeQuarterToHalfInch", "redTeeOneByHalfInch",
+  "redTeeOneByThreeQuarterInch", "reducerSocketOneHalfToThreeQuarterInch", "gutkaHalfInch", "gutkaThreeQuarterInch",
+  "gutkaOneInch", "regulatorBushing", "regulatorAdaptor", "rccGuard",
+];
+
+/** The client's sheet first, in its order and all shown; then the app's other columns as they were. */
+export function inClientSheetOrder<T extends { key: string; label: string; custom: boolean; visible: boolean; defaultVisible: boolean }>(columns: T[]): T[] {
+  const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const left = new Set(columns);
+  const first: T[] = [];
+  for (const place of CLIENT_SHEET_ORDER) {
+    const column =
+      typeof place === "string"
+        ? columns.find((entry) => !entry.custom && entry.key === place)
+        : columns.find((entry) => entry.custom && plain(entry.label) === plain(place.field));
+    if (!column || !left.delete(column)) continue;
+    first.push({ ...column, visible: true, defaultVisible: true });
+  }
+  return [...first, ...columns.filter((column) => left.has(column))];
+}

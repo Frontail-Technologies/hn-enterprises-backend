@@ -6,7 +6,7 @@ import { accessibleProjectIds } from "@modules/projects/project-access.service";
 import { customersService } from "./customers.service";
 import { replaceTempIds, type TempIdReplacementInput } from "./customers-temp-ids.service";
 import { customersDeletionService } from "./customers-deletion.service";
-import { customersBulkService, type CustomerBulkChanges, type CustomerBulkSelection } from "./customers-bulk.service";
+import { customersBulkService, type CustomerBulkChanges, type CustomerBulkSelection, type GcDrawingAction } from "./customers-bulk.service";
 import {
   resetCustomerColumnPreferences,
   resolveCustomerColumns,
@@ -550,6 +550,24 @@ export const customersBulkController = {
     } catch (error) {
       set.status = statusFromError(error);
       return { success: false, message: errorMessage(error, "Unable to add bulk remark") };
+    }
+  },
+
+  async gcDrawing({
+    body,
+    currentUser,
+    set,
+  }: {
+    body: { selection: CustomerBulkSelection; action: GcDrawingAction };
+    currentUser: AuthTokenPayload | null;
+    set: SetContext;
+  }) {
+    try {
+      if (!currentUser) throw new Error("Authentication required");
+      return ok(await customersBulkService.bulkGcDrawing(body.selection, body.action, currentUser), "GC drawings updated");
+    } catch (error) {
+      set.status = statusFromError(error);
+      return { success: false, message: errorMessage(error, "Unable to change the GC drawings") };
     }
   },
 

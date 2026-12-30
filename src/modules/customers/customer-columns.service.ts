@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@db";
 import { customFieldDefinitions, userColumnPreferences } from "@db/schema";
 import type { ColumnPreferenceEntry } from "@db/schema";
-import { CUSTOMER_COLUMN_CATALOG, type CustomerColumnType } from "./customer-columns.catalog";
+import { CUSTOMER_COLUMN_CATALOG, inClientSheetOrder, type CustomerColumnType } from "./customer-columns.catalog";
 
 const TABLE_KEY = "customers";
 
@@ -65,7 +65,7 @@ async function fullCatalog(): Promise<Array<ResolvedCustomerColumn & { defaultVi
     filterable: false,
   }));
 
-  return [...staticEntries, ...customEntries];
+  return inClientSheetOrder([...staticEntries, ...customEntries]);
 }
 
 export async function resolveCustomerColumns(userId: string | null): Promise<ResolvedCustomerColumn[]> {

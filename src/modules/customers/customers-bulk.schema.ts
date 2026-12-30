@@ -27,6 +27,12 @@ export const bulkSelectionSchema = t.Union([
   }),
 ]);
 
+export const bulkGcDrawingBodySchema = t.Object({
+  selection: bulkSelectionSchema,
+  // remove: the GC report's drawing box prints empty; restore: as it was before; auto: drawn from the data, hand changes dropped.
+  action: t.Union([t.Literal("remove"), t.Literal("restore"), t.Literal("auto")]),
+});
+
 export const bulkUpdateBodySchema = t.Object({
   selection: bulkSelectionSchema,
   changes: t.Object({
