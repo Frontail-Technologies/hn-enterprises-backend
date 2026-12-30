@@ -1,9 +1,9 @@
-/** Pipe lengths, in metres (as text): the GI measurements and the 20 mm under / above GC. */
+/** Measured quantities (as text): the GI measurements, and the GC lengths, TF and civil work. */
 export const GI_METRE_KEYS = [
   "tfToRegulator", "inlet", "outlet", "totalGiPipeHalfInch", "giPipeThreeQuarterInch", "giPipeOneInch", "giPipeOneAndHalfInch", "giPipeTwoInch",
   "commonRiserLength", "commonRiserPerHouse",
 ] as const;
-export const GC_METRE_KEYS = ["fourMetresUnderGc", "fourMetresAboveGc"] as const;
+export const GC_METRE_KEYS = ["fourMetresUnderGc", "fourMetresAboveGc", "tfHalfInch", "tfOneInch", "pcc", "rccNalaCrossing", "paverBlocks", "malua", "hardRock"] as const;
 
 /** At most two decimals (Excel's sums come as 11.649999999999999); anything else stays as typed. */
 export function twoDecimals<T>(value: T): T | string {
