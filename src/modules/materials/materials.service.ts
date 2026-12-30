@@ -68,7 +68,6 @@ const IMPLIED_SOURCE: Partial<Record<MaterialTransactionType, MaterialSource>> =
   purchase: "purchase",
   pbg_issue: "pbg",
   pbg_consumption: "pbg",
-  consumption: "purchase",
 };
 const SOURCE_REQUIRED_TYPES = new Set<MaterialTransactionType>(["issue", "return", "adjustment"]);
 
@@ -79,6 +78,8 @@ function resolveSource(type: MaterialTransactionType, input: MaterialSource | un
     if (!input) throw new Error(`Material source (purchase or pbg) is required for a ${type} transaction`);
     return input;
   }
+  // Used material of an unknown source (createTransaction looks first at what the plumber holds).
+  if (type === "consumption") return input ?? "purchase";
   return input ?? null;
 }
 
@@ -226,7 +227,7 @@ const fmtQty = (value: number) => Number(value.toFixed(3)).toString();
  */
 async function checkShortage(
   tx: Pick<ReturnType<typeof getDb>, "execute">,
-  input: { type: MaterialTransactionType; materialId: string; quantity: number | string; plumberId?: string; direction?: string },
+  input: { type: MaterialTransactionType; materialId: string; quantity: number | string; plumberId?: string; direction?: string; source?: MaterialSource },
   source: string | null,
   unit: string | null,
 ): Promise<string | null> {
@@ -248,7 +249,8 @@ async function checkShortage(
   const takesFromPlumber =
     input.type === "return" || input.type === "consumption" || input.type === "pbg_consumption" || (input.type === "adjustment" && input.direction === "out");
   if (!takesFromPlumber || !input.plumberId) return null;
-  const bySource = input.type === "return" || input.type === "adjustment" ? source : null;
+  // Consumption counts all the plumber holds, unless its source was picked.
+  const bySource = input.type === "return" || input.type === "adjustment" || (input.type === "consumption" && input.source) ? source : null;
   const [row] = await tx.execute<{ held: string }>(sql`
     SELECT coalesce(sum(CASE type
       WHEN 'issue' THEN quantity
@@ -266,6 +268,27 @@ async function checkShortage(
     return `Not enough stock: cannot record ${fmtQty(quantity)}${unitLabel}, this plumber only holds ${fmtQty(Math.max(held, 0))}${unitLabel}.`;
   }
   return null;
+}
+
+/**
+ * The source (purchase / PBG) a plumber holds most of a material from, so what they use comes off
+ * that line of their balance. Undefined when nothing of it was ever booked to them.
+ */
+async function heldSource(tx: Pick<ReturnType<typeof getDb>, "execute">, plumberId: string, materialId: string): Promise<MaterialSource | undefined> {
+  const [row] = await tx.execute<{ source: MaterialSource }>(sql`
+    SELECT source FROM material_transactions
+    WHERE plumber_id = ${plumberId}::uuid AND material_id = ${materialId}::uuid AND source IS NOT NULL
+    GROUP BY source
+    ORDER BY sum(CASE type
+      WHEN 'issue' THEN quantity
+      WHEN 'return' THEN -quantity
+      WHEN 'consumption' THEN -quantity
+      WHEN 'pbg_consumption' THEN -quantity
+      WHEN 'adjustment' THEN quantity_delta
+      ELSE 0 END) DESC, source
+    LIMIT 1
+  `);
+  return row?.source;
 }
 
 /**
@@ -585,7 +608,10 @@ export const materialsService = {
         throw new Error("Adjustment direction (in or out) is required");
       }
 
-      const source = resolveSource(input.type, input.source);
+      const source = resolveSource(
+        input.type,
+        input.source ?? (input.type === "consumption" && input.plumberId ? await heldSource(tx, input.plumberId, input.materialId) : undefined),
+      );
 
       let projectId = input.projectId ?? null;
       if (!projectId && input.siteId) {
@@ -1051,6 +1077,8 @@ export const materialsService = {
         .limit(1);
       if (later) throw new Error("The entry was changed again since; undo that first");
       for (const row of links) {
+        // Only these moved the store's stock when they were added (consumption is off the plumber's).
+        if (!STORE_AFFECTING_TYPES.has(row.type)) continue;
         await tx
           .update(materials)
           .set({ currentBalance: sql`${materials.currentBalance} - ${Number(row.quantityDelta)}`, updatedAt: new Date() })
