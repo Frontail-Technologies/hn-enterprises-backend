@@ -1,3 +1,5 @@
+import { GC_METRE_KEYS, GI_METRE_KEYS, withTwoDecimals } from "./customer-metres";
+
 /**
  * A customer's fittings & accessories are a free list of stock-master materials:
  * `fittingsAccessories.materials = { '1/2" GI TEE': "2", 'GI NIPPLE 3/4"x6"': "1", ... }`, keyed by
@@ -204,9 +206,11 @@ export function mdpeQty(section: Section | null | undefined, name: string) {
   return total;
 }
 
-/** The section normalizer for a customer JSON section key, if its materials are a list. */
+/** A customer JSON section as it is stored: a materials list, or lengths at two decimals. */
 export function normalizeListSection(key: string, merged: Section, incoming?: Section): Section {
   if (key === "fittingsAccessories") return normalizeFittingsSection(merged, incoming);
   if (key === "mdpeFittings") return normalizeMdpeSection(merged, incoming);
+  if (key === "giMeasurements") return withTwoDecimals(merged, GI_METRE_KEYS);
+  if (key === "lmcPipelineWork") return withTwoDecimals(merged, GC_METRE_KEYS);
   return merged;
 }

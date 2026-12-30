@@ -1,3 +1,4 @@
+import { importedValue } from "./customer-metres";
 import { and, eq, inArray } from "drizzle-orm";
 import { t, type Static } from "elysia";
 import { getDb } from "@db";
@@ -83,7 +84,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 function merge(target: Record<string, unknown>, row: GiImportRow, fields: [keyof GiImportRow, string, string][], changes: string[]) {
   let changed = false;
   for (const [from, to, label] of fields) {
-    const value = clean(row[from]);
+    const value = importedValue(to, clean(row[from]));
     if (!value || sameNumber(value, target[to])) continue;
     target[to] = value;
     changed = true;

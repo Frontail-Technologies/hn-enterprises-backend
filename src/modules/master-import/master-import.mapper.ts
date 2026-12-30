@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import * as XLSX from "xlsx";
 import { CUSTOMER_COLUMN_CATALOG } from "@modules/customers/customer-columns.catalog";
+import { importedValue } from "@modules/customers/customer-metres";
 import type { NormalizedImportRow, NormalizedLmcPipeRecord, RawSheetRow, SheetCellValue } from "./master-import.types";
 
 type FieldTarget =
@@ -705,7 +706,7 @@ function setMappedValue(row: NormalizedImportRow, target: FieldTarget, value: Sh
     | "billingCompletion"
   >] as Record<string, unknown>;
 
-  section[key] = normalizeTypedValue(normalizedValue, group, key);
+  section[key] = importedValue(key, normalizeTypedValue(normalizedValue, group, key));
 }
 
 function normalizeFieldValue(value: SheetCellValue) {

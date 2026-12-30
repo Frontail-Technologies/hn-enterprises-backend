@@ -1,3 +1,4 @@
+import { importedValue } from "./customer-metres";
 import { and, eq, inArray } from "drizzle-orm";
 import { t, type Static } from "elysia";
 import { getDb } from "@db";
@@ -144,7 +145,7 @@ export async function importGcData(projectId: string, body: GcImportBody, curren
     const lmc = { ...((customer.lmcPipelineWork ?? {}) as Record<string, unknown>) };
     let lmcChanged = false;
     for (const [from, to, label] of LMC_FIELDS) {
-      const value = clean(row[from]);
+      const value = importedValue(to, clean(row[from]));
       if (value && !sameNumber(value, lmc[to])) {
         lmc[to] = value;
         lmcChanged = true;
