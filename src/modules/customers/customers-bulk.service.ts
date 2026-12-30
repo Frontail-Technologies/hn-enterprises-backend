@@ -459,6 +459,46 @@ export const customersBulkService = {
     return { count: done };
   },
 
+  /**
+   * The customers' GI (isometric) drawings on or off the reports. The drawing itself stays, and so
+   * does the material counted from it: the pipe was used, whether or not the drawing is printed.
+   */
+  async bulkGiDrawing(selection: CustomerBulkSelection, action: "remove" | "restore", currentUser: AuthTokenPayload) {
+    const ids = await resolveSelectionIds(selection, currentUser);
+    if (!ids.length) return { count: 0 };
+    await assertNoneLocked(ids);
+
+    const hidden = sql`coalesce(${customers.isometricDrawing}->>'hidden', 'false') = 'true'`;
+    const changed = await getDb()
+      .update(customers)
+      .set({
+        isometricDrawing: action === "remove" ? sql`${customers.isometricDrawing} || '{"hidden": true}'::jsonb` : sql`${customers.isometricDrawing} - 'hidden'`,
+        updatedBy: currentUser.id,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          inArray(customers.id, ids),
+          sql`jsonb_typeof(${customers.isometricDrawing}->'steps') = 'array' AND ${customers.isometricDrawing}->'steps' <> '[]'::jsonb`,
+          action === "remove" ? sql`NOT (${hidden})` : hidden,
+        ),
+      )
+      .returning({ id: customers.id });
+
+    if (changed.length) {
+      await auditService.log({
+        userId: currentUser.id,
+        module: "Customers",
+        action: "Bulk Changed GI Drawing",
+        recordId: ids.length === 1 ? ids[0] : `${ids.length} customers`,
+        projectId: await resolveSharedProjectId(ids),
+        description: `${action === "remove" ? "Took the GI drawing off the reports" : "Brought back the GI drawing"} of ${changed.length} customer${changed.length === 1 ? "" : "s"}`,
+        metadata: { count: changed.length, mode: selection.mode, action },
+      });
+    }
+    return { count: changed.length };
+  },
+
   async bulkDelete(selection: CustomerBulkSelection, currentUser: AuthTokenPayload, options: CustomerDeleteOptions = {}) {
     const db = getDb();
     const ids = await resolveSelectionIds(selection, currentUser);

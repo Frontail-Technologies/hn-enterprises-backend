@@ -33,6 +33,12 @@ export const bulkGcDrawingBodySchema = t.Object({
   action: t.Union([t.Literal("remove"), t.Literal("restore"), t.Literal("auto")]),
 });
 
+export const bulkGiDrawingBodySchema = t.Object({
+  selection: bulkSelectionSchema,
+  // remove: the reports' drawing box prints without it (the drawing is kept); restore: shown again.
+  action: t.Union([t.Literal("remove"), t.Literal("restore")]),
+});
+
 export const bulkUpdateBodySchema = t.Object({
   selection: bulkSelectionSchema,
   changes: t.Object({

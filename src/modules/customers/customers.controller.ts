@@ -553,6 +553,24 @@ export const customersBulkController = {
     }
   },
 
+  async giDrawing({
+    body,
+    currentUser,
+    set,
+  }: {
+    body: { selection: CustomerBulkSelection; action: "remove" | "restore" };
+    currentUser: AuthTokenPayload | null;
+    set: SetContext;
+  }) {
+    try {
+      if (!currentUser) throw new Error("Authentication required");
+      return ok(await customersBulkService.bulkGiDrawing(body.selection, body.action, currentUser), "GI drawings updated");
+    } catch (error) {
+      set.status = statusFromError(error);
+      return { success: false, message: errorMessage(error, "Unable to change the GI drawings") };
+    }
+  },
+
   async gcDrawing({
     body,
     currentUser,

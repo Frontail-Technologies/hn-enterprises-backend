@@ -68,6 +68,8 @@ export type CustomerIsometricDrawing = {
   notes?: string;
   /** What the drawing counts (the desktop works it out), for the stock entries; older drawings have none. */
   materials?: { name: string; qty: number; unit: string }[];
+  /** Taken off the reports; kept, to bring back. Saving the drawing shows it again. */
+  hidden?: boolean;
   updatedAt?: string;
   updatedByName?: string | null;
 };
