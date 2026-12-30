@@ -181,6 +181,9 @@ export const saveIsometricDrawingBodySchema = t.Object({
   clamp: isometricText,
   nipple: isometricText,
   notes: t.Optional(t.String({ maxLength: 1000 })),
+  materials: t.Optional(
+    t.Array(t.Object({ name: t.String({ minLength: 1, maxLength: 200 }), qty: t.Number({ minimum: 0, maximum: 100000 }), unit: t.String({ maxLength: 20 }) }), { maxItems: 200 }),
+  ),
 });
 
 export const createCustomerNoteBodySchema = t.Object({

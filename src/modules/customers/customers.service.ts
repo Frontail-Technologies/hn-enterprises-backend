@@ -24,6 +24,7 @@ import {
   type ProgressMilestoneKey,
 } from "./customer-completion";
 import { customersDeletionService, type CustomerDeleteOptions } from "./customers-deletion.service";
+import { stockAfterSave } from "./customer-stock.service";
 import { pipeStages } from "./lmc-pipe-stages";
 import {
   checkSupervisorSectionChange,
@@ -247,6 +248,16 @@ async function syncCustomerPlumberMembership(
   if (isProjectScoped(currentUser) || !customer.plumberId) return;
   if (previous && previous.plumberId === customer.plumberId && previous.projectId === customer.projectId) return;
   await ensureProjectMembers(customer.projectId, { plumberIds: [customer.plumberId] }, currentUser?.id ?? null);
+}
+
+/** The sections filled in on a new customer (GI, fittings, survey...), as an edit stores them. */
+function newCustomerSections(input: CustomerJsonSections) {
+  const sections: Record<string, Record<string, unknown>> = {};
+  for (const key of JSON_SECTION_KEYS) {
+    const section = input[key] as Record<string, unknown> | undefined;
+    if (section) sections[key] = normalizeListSection(key, section);
+  }
+  return sections;
 }
 
 async function getCustomerOrThrow(id: string) {
@@ -524,7 +535,8 @@ export const customersService = {
       title: existing.isometricDrawing ? "Isometric drawing updated" : "Isometric drawing created",
       description: `${drawing.steps.length} step${drawing.steps.length === 1 ? "" : "s"} in the drawing`,
     });
-    return customer?.isometricDrawing ?? value;
+    const stockEntry = await stockAfterSave(existing, { ...existing, isometricDrawing: value }, currentUser);
+    return { ...(customer?.isometricDrawing ?? value), stockEntry };
   },
 
   /**
@@ -589,7 +601,7 @@ export const customersService = {
       valvesRegulators: merge("valvesRegulators"),
       fittingsAccessories: mergeFittings(),
     };
-    if (!filled.length) return { filled };
+    if (!filled.length) return { filled, stockEntry: null };
     await getDb()
       .update(customers)
       .set({
@@ -614,7 +626,8 @@ export const customersService = {
       title: "Material filled from the isometric drawing",
       description: filled.map((item) => `${item.field} ${item.value}`).join(", "),
     });
-    return { filled };
+    const stockEntry = await stockAfterSave(existing, { ...existing, ...sections }, currentUser);
+    return { filled, stockEntry };
   },
 
   async setSectionCompletion(
@@ -804,11 +817,7 @@ export const customersService = {
     const db = getDb();
     const plumberName = input.plumberId ? await getPlumberNameOrThrow(input.plumberId) : null;
 
-    const jsonSections: Record<string, Record<string, unknown>> = {};
-    for (const key of JSON_SECTION_KEYS) {
-      const section = input[key];
-      if (section) jsonSections[key] = normalizeListSection(key, section);
-    }
+    const jsonSections = newCustomerSections(input);
 
     const [customer] = await db
       .insert(customers)
@@ -831,6 +840,7 @@ export const customersService = {
         status: input.status ?? "active",
         projectId: input.projectId,
         siteId: input.siteId || null,
+        ...jsonSections,
         createdBy: userId,
         updatedBy: userId,
       })
@@ -857,7 +867,7 @@ export const customersService = {
     // Create routes are admin-only; default to the creator as an unscoped actor.
     await syncCustomerPlumberMembership(currentUser ?? { id: userId, role: "admin" }, customer);
 
-    return customer;
+    return { ...customer, stockEntry: await stockAfterSave(null, customer, (currentUser ?? { id: userId, role: "admin" }) as AuthTokenPayload) };
   },
 
   /**
@@ -1078,7 +1088,7 @@ export const customersService = {
 
     await syncCustomerPlumberMembership(currentUser, customer, existing);
 
-    return customer;
+    return { ...customer, stockEntry: await stockAfterSave(existing, customer, currentUser) };
   },
 
   async createWithPipeRecords(
@@ -1112,6 +1122,7 @@ export const customersService = {
           status: input.status ?? "active",
           projectId: input.projectId,
           siteId: input.siteId || null,
+          ...newCustomerSections(input),
           createdBy: userId,
           updatedBy: userId,
         })
@@ -1166,7 +1177,7 @@ export const customersService = {
     // Create routes are admin-only; default to the creator as an unscoped actor.
     await syncCustomerPlumberMembership(currentUser ?? { id: userId, role: "admin" }, customer);
 
-    return customer;
+    return { ...customer, stockEntry: await stockAfterSave(null, customer, (currentUser ?? { id: userId, role: "admin" }) as AuthTokenPayload) };
   },
 
   async updateWithPipeRecords(
@@ -1376,7 +1387,7 @@ export const customersService = {
 
     await syncCustomerPlumberMembership(currentUser, customer, existing);
 
-    return customer;
+    return { ...customer, stockEntry: await stockAfterSave(existing, customer, currentUser) };
   },
 
   async delete(id: string, userId: string, options: CustomerDeleteOptions = {}) {

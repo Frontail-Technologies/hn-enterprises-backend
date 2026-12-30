@@ -66,6 +66,8 @@ export type CustomerIsometricDrawing = {
   clamp?: string;
   nipple?: string;
   notes?: string;
+  /** What the drawing counts (the desktop works it out), for the stock entries; older drawings have none. */
+  materials?: { name: string; qty: number; unit: string }[];
   updatedAt?: string;
   updatedByName?: string | null;
 };

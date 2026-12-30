@@ -167,6 +167,14 @@ async function renameInCustomerLists(tx: Pick<ReturnType<typeof getDb>, "execute
       WHERE jsonb_typeof(c.${sql.raw(column)}->'materials') = 'object'
         AND EXISTS (SELECT 1 FROM jsonb_object_keys(c.${sql.raw(column)}->'materials') k WHERE lower(regexp_replace(k, '\\s+', '', 'g')) = ${key})`);
   }
+  // The materials counted from the isometric drawing are kept by name too.
+  await tx.execute(sql`
+    UPDATE customers c SET isometric_drawing = jsonb_set(c.isometric_drawing, '{materials}', (
+      SELECT jsonb_agg(CASE WHEN lower(regexp_replace(e->>'name', '\\s+', '', 'g')) = ${key} THEN jsonb_set(e, '{name}', to_jsonb(${newName}::text)) ELSE e END)
+      FROM jsonb_array_elements(c.isometric_drawing->'materials') e
+    ))
+    WHERE jsonb_typeof(c.isometric_drawing->'materials') = 'array'
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.isometric_drawing->'materials') e WHERE lower(regexp_replace(e->>'name', '\\s+', '', 'g')) = ${key})`);
 }
 
 /** How long a Delete / Edit of an inventory entry can be undone. */
@@ -274,7 +282,7 @@ async function checkShortage(
  * The source (purchase / PBG) a plumber holds most of a material from, so what they use comes off
  * that line of their balance. Undefined when nothing of it was ever booked to them.
  */
-async function heldSource(tx: Pick<ReturnType<typeof getDb>, "execute">, plumberId: string, materialId: string): Promise<MaterialSource | undefined> {
+export async function heldSource(tx: Pick<ReturnType<typeof getDb>, "execute">, plumberId: string, materialId: string): Promise<MaterialSource | undefined> {
   const [row] = await tx.execute<{ source: MaterialSource }>(sql`
     SELECT source FROM material_transactions
     WHERE plumber_id = ${plumberId}::uuid AND material_id = ${materialId}::uuid AND source IS NOT NULL
@@ -329,6 +337,21 @@ function alreadyReversed(error: unknown): never {
   const code = (error as { code?: string; cause?: { code?: string } })?.code ?? (error as { cause?: { code?: string } })?.cause?.code;
   if (code === "23505") throw new Error("This transaction has already been reversed or corrected");
   throw error;
+}
+
+/** The row that takes an entry back (its Delete): the same entry with the quantity negated. */
+export function reversalOf(original: typeof materialTransactions.$inferSelect, reason: string, userId: string): typeof materialTransactions.$inferInsert {
+  const { id, createdAt: _createdAt, ...entry } = original;
+  return {
+    ...entry,
+    quantity: String(-Number(original.quantity)),
+    quantityDelta: String(-Number(original.quantityDelta)),
+    evidence: null,
+    relatedTransactionId: id,
+    linkType: "reversal",
+    correctionReason: reason,
+    createdBy: userId,
+  };
 }
 
 export const materialsService = {
@@ -997,43 +1020,11 @@ export const materialsService = {
         .limit(1);
       if (existingLink) throw new Error("This transaction has already been reversed or corrected");
 
-      const negatedQuantity = -Number(original.quantity);
       const negatedDelta = -Number(original.quantityDelta);
 
       const [reversal] = await tx
         .insert(materialTransactions)
-        .values({
-          materialId: original.materialId,
-          type: original.type,
-          quantity: String(negatedQuantity),
-          quantityDelta: String(negatedDelta),
-          source: original.source,
-          projectId: original.projectId,
-          referenceNo: original.referenceNo,
-          vendorName: original.vendorName,
-          rate: original.rate,
-          billAmount: original.billAmount,
-          plumberId: original.plumberId,
-          supervisorId: original.supervisorId,
-          supervisorName: original.supervisorName,
-          siteId: original.siteId,
-          address: original.address,
-          storeLabel: original.storeLabel,
-          customerId: original.customerId,
-          paymentId: original.paymentId,
-          reportNo: original.reportNo,
-          condition: original.condition,
-          adjustmentType: original.adjustmentType,
-          vehicleNo: original.vehicleNo,
-          vehicleQty: original.vehicleQty,
-          transactionDate: original.transactionDate,
-          evidence: null,
-          remarks: original.remarks,
-          relatedTransactionId: original.id,
-          linkType: "reversal",
-          correctionReason: reason,
-          createdBy: userId,
-        })
+        .values(reversalOf(original, reason, userId))
         .returning();
       if (!reversal) throw new Error("Unable to record reversal");
 

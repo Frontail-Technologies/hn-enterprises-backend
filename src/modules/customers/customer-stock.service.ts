@@ -1,14 +1,11 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, isNull, sql } from "drizzle-orm";
 import { getDb } from "@db";
 import { customers, materials, materialTransactions, plumbers, users } from "@db/schema";
-import { normalizeKey } from "@modules/master-import/master-import.mapper";
-import { assertCustomerAccess } from "@modules/projects/project-access.service";
-import { materialsService } from "@modules/materials/materials.service";
+import { assertCustomerAccess, ensureProjectMembers } from "@modules/projects/project-access.service";
+import { heldSource, reversalOf } from "@modules/materials/materials.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
-
-/** One material of the drawing (the issue slip's name). */
-export type DrawingStockItem = { name: string; qty: number; unit: string };
+import { customerMaterials, materialsChanged, stockItemOf, type DrawingStockItem, type MaterialSections } from "./customer-materials";
 
 /**
  * Who took the material from the store: a plumber (their plumber balance), the customer's own
@@ -22,22 +19,208 @@ export type DrawingStockRow = {
   qty: number;
   /** The stock master item it was matched to (by name); null: not in the master. */
   materialId: string | null;
-  /** What the plumber holds of it (issued - returned - consumed), not counting this drawing's earlier entry. */
+  /** What the plumber holds of it (issued - returned - consumed), not counting this customer's own entries. */
   held: number;
   /** How much more has to be issued to the plumber for this ("kitna laana hai"). */
   short: number;
 };
 
-/** The reference every consumption made from a customer's drawing carries. */
+/** What a save did to the stock, for the message on screen. */
+export type StockEntryResult = {
+  /** byHand: the same material was already entered by hand for this customer, so nothing was entered. */
+  state: "entered" | "unchanged" | "noPlumber" | "byHand" | "failed";
+  plumberName?: string | null;
+  /** Entries made, and entries taken back (changed or removed material). */
+  posted?: number;
+  removed?: number;
+  /** Not in the stock master: left out. */
+  missing?: string[];
+  short?: { name: string; qty: number; unit: string }[];
+  byHand?: string[];
+};
+
+/** The reference every consumption entered for a customer's material carries (drawing button or save). */
 const referenceFor = (customerId: string) => `ISO-${customerId}`;
-const REMARK = "From the isometric drawing";
+/** Entered with the button, for a plumber who may not be the customer's. */
+const BUTTON_REMARK = "From the isometric drawing";
+const SAVE_REMARK = "From the customer's material";
+const SHORT_REMARK = "Saved with short stock: issue to the plumber pending";
 const round = (value: number) => Math.round(value * 1000) / 1000;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Still in effect: not an undo row, and not undone (an edit undoes the original and adds a corrected row). */
+const LIVE = sql`(${materialTransactions.linkType} IS NULL OR ${materialTransactions.linkType} <> 'reversal') AND NOT EXISTS (SELECT 1 FROM material_transactions AS undo WHERE undo.related_transaction_id = ${materialTransactions.id} AND undo.link_type = 'reversal')`;
 
 /**
- * The drawing's material as consumption by the customer's plumber (stock sheet / consumption log /
- * plumber balance). `confirm: false` only shows what would be entered; `confirm: true` reverses the
- * entries an earlier post of this drawing made and makes new ones. Short stock doesn't stop it: the
- * entry is made with a note, and the shortfall is returned so the issue to the plumber can follow.
+ * Brings the customer's consumption entries in line with their material (see customerMaterials):
+ * what is unchanged stays, the rest is taken back and entered again. One transaction, one customer
+ * at a time, so two saves can't both enter. Short stock doesn't stop it: the entry carries a note.
+ */
+async function matchStock(
+  customerId: string,
+  currentUser: AuthTokenPayload,
+  options: { items?: DrawingStockItem[]; holder?: DrawingStockHolder; confirm: boolean; button: boolean },
+) {
+  const db = getDb();
+  const { holder = {}, confirm, button } = options;
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`customer-stock:${customerId}`}))`);
+    const [customer] = await tx.select().from(customers).where(eq(customers.id, customerId)).limit(1);
+    if (!customer) throw new Error("Customer not found");
+
+    const reference = referenceFor(customerId);
+    const earlier = await tx
+      .select()
+      .from(materialTransactions)
+      .where(and(eq(materialTransactions.customerId, customerId), eq(materialTransactions.type, "consumption"), eq(materialTransactions.referenceNo, reference), LIVE));
+
+    // A plumber picked with the button keeps the entries when the customer is saved later.
+    const picked = button ? undefined : earlier.find((row) => row.plumberId && row.plumberId !== customer.plumberId && row.remarks?.startsWith(BUTTON_REMARK))?.plumberId;
+    const plumberId = holder.plumberId || picked || customer.plumberId || earlier[0]?.plumberId;
+    if (!plumberId) return { customer, plumber: null };
+    if (!UUID.test(plumberId)) throw new Error("Plumber not found");
+    const [plumber] = await tx.select({ id: plumbers.id, name: plumbers.name }).from(plumbers).where(eq(plumbers.id, plumberId)).limit(1);
+    if (!plumber) throw new Error("Plumber not found");
+    let supervisor: { id: string; name: string } | null = null;
+    if (holder.supervisorId) {
+      if (!UUID.test(holder.supervisorId)) throw new Error("Supervisor not found");
+      const [row] = await tx.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, holder.supervisorId)).limit(1);
+      if (!row || row.role !== "supervisor") throw new Error("Supervisor not found");
+      supervisor = { id: row.id, name: row.name };
+    }
+
+    const drawing = customer.isometricDrawing;
+    const wanted = customerMaterials(customer as MaterialSections, options.items ?? drawing?.materials ?? []);
+    const stock = wanted.length ? await tx.select({ id: materials.id, name: materials.name, unit: materials.unit, archivedAt: materials.archivedAt }).from(materials).orderBy(materials.name) : [];
+    // Two names of one stock item add up.
+    const byMaterial = new Map<string, DrawingStockRow>();
+    const rows: DrawingStockRow[] = [];
+    for (const item of wanted) {
+      const material = stockItemOf(item, stock);
+      const same = material && byMaterial.get(material.id);
+      if (same) {
+        same.qty = round(same.qty + item.qty);
+        continue;
+      }
+      const row: DrawingStockRow = { name: material?.name ?? item.name, unit: material?.unit ?? item.unit, qty: item.qty, materialId: material?.id ?? null, held: 0, short: 0 };
+      if (material) byMaterial.set(material.id, row);
+      rows.push(row);
+    }
+    const ids = [...byMaterial.keys()];
+
+    const holdings = ids.length
+      ? await tx
+          .select({
+            materialId: materialTransactions.materialId,
+            held: sql<string>`coalesce(sum(CASE ${materialTransactions.type}
+              WHEN 'issue' THEN ${materialTransactions.quantity}
+              WHEN 'return' THEN -${materialTransactions.quantity}
+              WHEN 'consumption' THEN -${materialTransactions.quantity}
+              WHEN 'pbg_consumption' THEN -${materialTransactions.quantity}
+              WHEN 'adjustment' THEN ${materialTransactions.quantityDelta}
+              ELSE 0 END), 0)`,
+          })
+          .from(materialTransactions)
+          .where(and(eq(materialTransactions.plumberId, plumber.id), inArray(materialTransactions.materialId, ids)))
+          .groupBy(materialTransactions.materialId)
+      : [];
+    for (const [id, row] of byMaterial) {
+      const own = earlier.filter((entry) => entry.materialId === id && entry.plumberId === plumber.id).reduce((sum, entry) => sum + Number(entry.quantity), 0);
+      row.held = round(Number(holdings.find((item) => item.materialId === id)?.held ?? 0) + own);
+      row.short = round(Math.max(0, row.qty - Math.max(row.held, 0)));
+    }
+
+    // The same material entered by hand for this customer: entering it here too would count it twice.
+    const hand = ids.length
+      ? await tx
+          .selectDistinct({ name: materials.name })
+          .from(materialTransactions)
+          .innerJoin(materials, eq(materials.id, materialTransactions.materialId))
+          .where(
+            and(
+              eq(materialTransactions.customerId, customerId),
+              inArray(materialTransactions.type, ["consumption", "pbg_consumption"]),
+              inArray(materialTransactions.materialId, ids),
+              or(isNull(materialTransactions.referenceNo), ne(materialTransactions.referenceNo, reference)),
+              LIVE,
+            ),
+          )
+      : [];
+    const byHand = hand.map((row) => row.name);
+    const summary = { customer, plumber, supervisor, earlierEntries: earlier.length, rows, byHand, posted: 0, removed: 0 };
+    if (!confirm || (byHand.length && !button)) return summary;
+    if (button && !ids.length) throw new Error("None of the customer's material is in the stock master yet");
+
+    // A drawing saved before its materials were kept with it: what it entered and the lists don't have (the pipe) stays.
+    const drawingUnknown = !options.items && Boolean(drawing?.steps?.length) && !drawing?.materials;
+    const kept = new Set<string>();
+    const dates = new Map<string, Date>();
+    const supervisors = new Map<string, { id: string | null; name: string | null }>();
+    for (const id of new Set(earlier.map((entry) => entry.materialId))) {
+      const entries = earlier.filter((entry) => entry.materialId === id);
+      const want = byMaterial.get(id);
+      if (!want && drawingUnknown) continue;
+      const [first] = entries;
+      if (want && entries.length === 1 && Number(first.quantity) === want.qty && first.plumberId === plumber.id && (!supervisor || first.supervisorId === supervisor.id)) {
+        kept.add(id);
+        continue;
+      }
+      for (const entry of entries) {
+        await tx.insert(materialTransactions).values(reversalOf(entry, "The customer's material changed", currentUser.id));
+        summary.removed += 1;
+      }
+      // Entered again under its own date: a correction doesn't move the use to today.
+      dates.set(id, first.transactionDate);
+      supervisors.set(id, { id: first.supervisorId, name: first.supervisorName });
+    }
+
+    const today = new Date(new Date().toISOString().slice(0, 10));
+    for (const [id, row] of byMaterial) {
+      if (kept.has(id)) continue;
+      const by = supervisor ?? supervisors.get(id) ?? null;
+      await tx.insert(materialTransactions).values({
+        materialId: id,
+        type: "consumption",
+        quantity: String(row.qty),
+        quantityDelta: String(-row.qty),
+        // From the source (purchase / PBG) the plumber holds most of.
+        source: (await heldSource(tx, plumber.id, id)) ?? "purchase",
+        projectId: customer.projectId,
+        plumberId: plumber.id,
+        supervisorId: by?.id ?? null,
+        supervisorName: by?.name ?? null,
+        customerId,
+        reportNo: customer.giReportNumber || null,
+        referenceNo: reference,
+        transactionDate: dates.get(id) ?? today,
+        remarks: [button || picked ? BUTTON_REMARK : SAVE_REMARK, row.short > 0 ? SHORT_REMARK : ""].filter(Boolean).join(" | "),
+        createdBy: currentUser.id,
+      });
+      summary.posted += 1;
+    }
+    return summary;
+  });
+
+  if (result.plumber && (result.posted || result.removed)) {
+    const { customer, plumber, posted, removed, supervisor } = result;
+    if (["super_admin", "admin"].includes(currentUser.role) && customer.projectId && plumber.id !== customer.plumberId) {
+      await ensureProjectMembers(customer.projectId, { plumberIds: [plumber.id] }, currentUser.id);
+    }
+    await auditService.log({
+      userId: currentUser.id,
+      module: "Inventory",
+      action: button ? "Material From Isometric Drawing" : "Material From Customer",
+      recordId: customerId,
+      projectId: customer.projectId,
+      description: `Entered ${posted} material${posted === 1 ? "" : "s"} of ${customer.customerName ?? customer.trBpNumber ?? "a customer"} as ${plumber.name}'s consumption${supervisor ? ` (supervisor ${supervisor.name})` : ""}${removed ? ` (${removed} earlier entries taken back)` : ""}`,
+    });
+  }
+  return result;
+}
+
+/**
+ * The button on the customer page: the customer's material (the drawing's `items` and the lists) as
+ * a plumber's consumption. `confirm: false` only shows what would be entered.
  */
 export async function stockFromDrawing(
   customerId: string,
@@ -47,140 +230,40 @@ export async function stockFromDrawing(
   holder: DrawingStockHolder = {},
 ) {
   await assertCustomerAccess(currentUser, customerId);
-  const db = getDb();
-  const [customer] = await db
-    .select({
-      id: customers.id,
-      name: customers.customerName,
-      bp: customers.trBpNumber,
-      plumberId: customers.plumberId,
-      plumberName: customers.plumberName,
-      projectId: customers.projectId,
-      reportNo: customers.giReportNumber,
-    })
-    .from(customers)
-    .where(eq(customers.id, customerId))
-    .limit(1);
-  if (!customer) throw new Error("Customer not found");
-  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-  const plumberId = holder.plumberId || customer.plumberId;
-  if (!plumberId) throw new Error("Pick the plumber who took the material (the customer has none assigned)");
-  if (!UUID.test(plumberId)) throw new Error("Plumber not found");
-  const [plumber] = await db.select({ id: plumbers.id, name: plumbers.name }).from(plumbers).where(eq(plumbers.id, plumberId)).limit(1);
-  if (!plumber) throw new Error("Plumber not found");
-  let supervisor: { id: string; name: string } | null = null;
-  if (holder.supervisorId) {
-    if (!UUID.test(holder.supervisorId)) throw new Error("Supervisor not found");
-    const [row] = await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, holder.supervisorId)).limit(1);
-    if (!row || row.role !== "supervisor") throw new Error("Supervisor not found");
-    supervisor = { id: row.id, name: row.name };
-  }
-
-  // The same material twice (e.g. typed twice) counts once, added up.
-  const wanted = new Map<string, DrawingStockItem>();
-  for (const item of items) {
-    const qty = Number(item.qty);
-    const name = item.name?.trim();
-    if (!name || !(qty > 0)) continue;
-    const key = normalizeKey(name);
-    const current = wanted.get(key);
-    wanted.set(key, { name, unit: item.unit, qty: round((current?.qty ?? 0) + qty) });
-  }
-  const keys = [...wanted.keys()];
-  const found = keys.length
-    ? await db.select({ id: materials.id, normalizedName: materials.normalizedName, unit: materials.unit }).from(materials).where(inArray(materials.normalizedName, keys))
-    : [];
-  const byKey = new Map(found.map((row) => [row.normalizedName, row]));
-
-  // This drawing's earlier entries that are still standing (not reversed yet).
-  const reference = referenceFor(customerId);
-  const earlier = await db
-    .select({
-      id: materialTransactions.id,
-      materialId: materialTransactions.materialId,
-      quantity: materialTransactions.quantity,
-      plumberId: materialTransactions.plumberId,
-      supervisorId: materialTransactions.supervisorId,
-    })
-    .from(materialTransactions)
-    .where(
-      and(
-        eq(materialTransactions.customerId, customerId),
-        eq(materialTransactions.type, "consumption"),
-        eq(materialTransactions.referenceNo, reference),
-        isNull(materialTransactions.relatedTransactionId),
-        sql`NOT EXISTS (SELECT 1 FROM material_transactions r WHERE r.related_transaction_id = ${materialTransactions.id})`,
-      ),
-    );
-  const earlierByMaterial = new Map<string, number>();
-  // Only an earlier entry of the same plumber is given back to what they hold.
-  for (const row of earlier) if (row.plumberId === plumber.id) earlierByMaterial.set(row.materialId, (earlierByMaterial.get(row.materialId) ?? 0) + Number(row.quantity));
-
-  const rows: DrawingStockRow[] = [];
-  for (const [key, item] of wanted) {
-    const material = byKey.get(key);
-    let held = 0;
-    if (material) {
-      const [row] = await db.execute<{ held: string }>(sql`
-        SELECT coalesce(sum(CASE type
-          WHEN 'issue' THEN quantity
-          WHEN 'return' THEN -quantity
-          WHEN 'consumption' THEN -quantity
-          WHEN 'pbg_consumption' THEN -quantity
-          WHEN 'adjustment' THEN quantity_delta
-          ELSE 0 END), 0) AS held
-        FROM material_transactions
-        WHERE plumber_id = ${plumber.id}::uuid AND material_id = ${material.id}::uuid
-      `);
-      // Posting again first takes back what the earlier post consumed.
-      held = round(Number(row?.held ?? 0) + (earlierByMaterial.get(material.id) ?? 0));
-    }
-    rows.push({ name: item.name, unit: material?.unit ?? item.unit, qty: item.qty, materialId: material?.id ?? null, held, short: material ? round(Math.max(0, item.qty - Math.max(held, 0))) : 0 });
-  }
-
-  const summary = {
-    plumberId: plumber.id,
-    plumberName: plumber.name,
-    supervisorId: supervisor?.id ?? null,
-    supervisorName: supervisor?.name ?? null,
-    earlierEntries: earlier.length,
-    rows,
+  const done = await matchStock(customerId, currentUser, { items, holder, confirm, button: true });
+  if (!done.plumber) throw new Error("Pick the plumber who took the material (the customer has none assigned)");
+  return {
+    plumberId: done.plumber.id,
+    plumberName: done.plumber.name,
+    supervisorId: done.supervisor?.id ?? null,
+    supervisorName: done.supervisor?.name ?? null,
+    earlierEntries: done.earlierEntries,
+    rows: done.rows,
+    byHand: done.byHand,
+    posted: done.posted,
   };
-  if (!confirm) return { ...summary, posted: 0 };
+}
 
-  const entered = rows.filter((row) => row.materialId);
-  if (!entered.length) throw new Error("None of the drawing's material is in the stock master yet");
-  for (const row of earlier) await materialsService.reverseTransaction(row.id, "Isometric drawing posted again", currentUser.id);
-  const today = new Date().toISOString().slice(0, 10);
-  for (const row of entered) {
-    // No source: createTransaction takes the one the plumber holds most of (purchase / PBG).
-    await materialsService.createTransaction(
-      {
-        materialId: row.materialId!,
-        type: "consumption",
-        quantity: row.qty,
-        transactionDate: today,
-        plumberId: plumber.id,
-        supervisorId: supervisor?.id,
-        customerId,
-        projectId: customer.projectId ?? undefined,
-        reportNo: customer.reportNo ?? undefined,
-        referenceNo: reference,
-        remarks: REMARK,
-        allowShortage: "true",
-        shortageReason: "issue to the plumber pending",
-      },
-      currentUser.id,
-      currentUser,
-    );
+/**
+ * After a customer or drawing is saved: their material goes into the stock as their plumber's
+ * consumption. Only when the material or the plumber changed. The save is already done, so a
+ * problem here never fails it; it comes back as the message to show. Null: nothing to say.
+ */
+export async function stockAfterSave(
+  before: (MaterialSections & { plumberId: string | null }) | null,
+  after: MaterialSections & { id: string; plumberId: string | null },
+  currentUser: AuthTokenPayload,
+): Promise<StockEntryResult | null> {
+  try {
+    if (!materialsChanged(before, after)) return null;
+    const done = await matchStock(after.id, currentUser, { confirm: true, button: false });
+    if (!done.plumber) return customerMaterials(after).length ? { state: "noPlumber" } : null;
+    const missing = done.rows.filter((row) => !row.materialId).map((row) => row.name);
+    if (done.byHand.length) return { state: "byHand", plumberName: done.plumber.name, byHand: done.byHand, missing };
+    const short = done.rows.filter((row) => row.materialId && row.short > 0).map((row) => ({ name: row.name, qty: row.short, unit: row.unit }));
+    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short };
+  } catch (error) {
+    console.error("Customer material to stock failed", after.id, error);
+    return { state: "failed" };
   }
-  await auditService.log({
-    userId: currentUser.id,
-    module: "Inventory",
-    action: "Material From Isometric Drawing",
-    recordId: customerId,
-    projectId: customer.projectId,
-    description: `Entered ${entered.length} material${entered.length === 1 ? "" : "s"} of ${customer.name ?? customer.bp ?? "a customer"}'s drawing as ${plumber.name}'s consumption${supervisor ? ` (supervisor ${supervisor.name})` : ""}${earlier.length ? ` (replacing ${earlier.length} earlier entries)` : ""}`,
-  });
-  return { ...summary, posted: entered.length };
 }
