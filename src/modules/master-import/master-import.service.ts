@@ -1,3 +1,4 @@
+import { pipeStages } from "@modules/customers/lmc-pipe-stages";
 import { normalizeFittingsSection, normalizeMdpeSection } from "@modules/customers/customer-fittings";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "@db";
@@ -1038,6 +1039,23 @@ function applyBillingCompletionSync(row: NormalizedImportRow, userId: string) {
   return { giMeasurements: giMeasurementsResult, progressMilestones };
 }
 
+/** The stages as the sheet names them; a sheet with dates only gets them from the dates, as in the app. */
+function importPipeStages(record: NormalizedLmcPipeRecord) {
+  const typed = {
+    layingStatus: mapPipeStatus(record.layingStatus),
+    testingStatus: mapPipeStatus(record.testingStatus),
+    purgingStatus: mapPipeStatus(record.purgingStatus),
+  };
+  if (record.layingStatus || record.testingStatus || record.purgingStatus) return typed;
+  const day = (value: string | undefined) => (parseDate(value) ? value : null);
+  try {
+    return pipeStages({ pipeSize: record.pipeSize, layingDate: day(record.layingDate), testingDate: day(record.testingDate), purgingDate: day(record.purgingDate) });
+  } catch {
+    // e.g. a testing date without a laying date: kept, for someone to complete in the app.
+    return typed;
+  }
+}
+
 function buildPipeRecordValues(
   customerId: string,
   pipeRecords: NormalizedLmcPipeRecord[],
@@ -1054,9 +1072,7 @@ function buildPipeRecordValues(
       layingDate: parseDate(record.layingDate),
       testingDate: parseDate(record.testingDate),
       purgingDate: parseDate(record.purgingDate),
-      layingStatus: mapPipeStatus(record.layingStatus),
-      testingStatus: mapPipeStatus(record.testingStatus),
-      purgingStatus: mapPipeStatus(record.purgingStatus),
+      ...importPipeStages(record),
       jointFittingDetails: record.jointFittingDetails || null,
       remarks: record.remarks || null,
       updatedBy: userId,

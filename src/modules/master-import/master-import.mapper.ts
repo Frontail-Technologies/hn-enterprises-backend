@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import * as XLSX from "xlsx";
+import { CUSTOMER_COLUMN_CATALOG } from "@modules/customers/customer-columns.catalog";
 import type { NormalizedImportRow, NormalizedLmcPipeRecord, RawSheetRow, SheetCellValue } from "./master-import.types";
 
 type FieldTarget =
@@ -30,6 +31,8 @@ type FieldTarget =
   | `mdpeFittings.${string}`
   | `commissioningConversion.${string}`
   | `billingCompletion.${string}`
+  | "giTestingCommissioningDate"
+  | "gcTestingCommissioningDate"
   | `lmcPipe.${"20_mm" | "32_mm" | "63_mm" | "90_mm" | "125_mm" | "other"}.${string}`;
 
 const HEADER_ALIASES: Record<string, FieldTarget> = {
@@ -206,7 +209,43 @@ const HEADER_ALIASES: Record<string, FieldTarget> = {
   jmrsubmitinpbg: "billingCompletion.jmrSubmittedInPbg",
   gitestingdate: "giMeasurements.giTestingDate",
   layingdate: "lmcPipe.20_mm.layingDate",
+  // The date columns of the client's customer sheet (HNGC.xlsx, the import template), its spellings.
+  gilayingdate: "commissioningConversion.installationDate",
+  gitestingcommisningdatedate: "giTestingCommissioningDate",
+  gitestingcommisningdate: "giTestingCommissioningDate",
+  gitestingcommissioningdate: "giTestingCommissioningDate",
+  gclayingdate: "lmcPipe.20_mm.layingDate",
+  gctestingcommisningdate: "gcTestingCommissioningDate",
+  gctestingcommissioningdate: "gcTestingCommissioningDate",
+  rfcdate: "commissioningConversion.rfcVisitDate",
 };
+
+/** One column of the client's sheet that fills two fields. A column of the field's own wins over it. */
+const SHARED_DATE_TARGETS: Partial<Record<FieldTarget, FieldTarget[]>> = {
+  giTestingCommissioningDate: ["giMeasurements.giTestingDate", "commissioningConversion.commissioningDate"],
+  gcTestingCommissioningDate: ["lmcPipe.20_mm.testingDate", "lmcPipe.20_mm.purgingDate"],
+};
+
+/** Where each group of the customer register's columns is kept. */
+const CATALOG_SECTIONS: Record<string, string> = {
+  GI: "giMeasurements",
+  Valves: "valvesRegulators",
+  Regulators: "valvesRegulators",
+  Fittings: "fittingsAccessories",
+  Commissioning: "commissioningConversion",
+  Civil: "lmcPipelineWork",
+  "GC Fittings": "mdpeFittings",
+};
+
+/** The register's own column names, so a sheet exported from the app (or made from it) reads back in full. */
+const CATALOG_ALIASES = new Map<string, FieldTarget>(
+  CUSTOMER_COLUMN_CATALOG.flatMap((column) => {
+    const section = CATALOG_SECTIONS[column.group];
+    // Approvals are given in the app, not by a sheet.
+    if (!section || /approval/i.test(column.key)) return [];
+    return [[canonicalHeader(column.label), `${section}.${column.key}` as FieldTarget] as const];
+  }),
+);
 
 const PIPE_HEADER_ALIASES: Record<string, NormalizedLmcPipeRecord["pipeSize"]> = {
   "20mm": "20_mm",
@@ -298,12 +337,9 @@ export async function readSheetRows(file: File): Promise<RawSheetRow[]> {
       if (!sheet) {
         throw new Error("No worksheet found in uploaded file");
       }
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "", raw: false });
-      const matrix: SheetCellValue[][] = [
-        Object.keys(rows[0] ?? {}),
-        ...rows.map((row) => Object.values(row) as SheetCellValue[]),
-      ];
-      return matrixToRows(matrix);
+      // The cells' own values, not their text: a date's text is month first ("12/16/26").
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, raw: true });
+      return matrixToRows(rows.map((cells) => cells.map((cell) => (cell instanceof Date ? sheetJsDay(cell) : (cell as SheetCellValue)))));
     } catch (sheetJsError) {
       const isFormatError = sheetJsError instanceof Error && sheetJsError.message.includes("No worksheet");
       if (isFormatError) throw sheetJsError;
@@ -314,6 +350,12 @@ export async function readSheetRows(file: File): Promise<RawSheetRow[]> {
   }
 }
 
+
+/** SheetJS gives a date cell in local time, off by some seconds; as ExcelJS gives it: midnight UTC of that day. */
+function sheetJsDay(value: Date) {
+  const near = new Date(value.getTime() + 60_000);
+  return new Date(Date.UTC(near.getFullYear(), near.getMonth(), near.getDate()));
+}
 
 export function consolidateAddress(row: NormalizedImportRow) {
   if (!row.fullAddress && row.siteAddress) {
@@ -375,6 +417,8 @@ export function mapRows(rows: RawSheetRow[]): NormalizedImportRow[] {
 
   return rows.map((row) => {
     const normalized = createEmptyNormalizedRow(row);
+    const filled = new Set<FieldTarget>();
+    const shared: { targets: FieldTarget[]; value: SheetCellValue }[] = [];
 
     for (const [label, value] of Object.entries(row.values)) {
       const cleanValue = normalizeText(value);
@@ -386,7 +430,16 @@ export function mapRows(rows: RawSheetRow[]): NormalizedImportRow[] {
         continue;
       }
 
+      const sharedTargets = SHARED_DATE_TARGETS[target];
+      if (sharedTargets) {
+        shared.push({ targets: sharedTargets, value });
+        continue;
+      }
       setMappedValue(normalized, target, value);
+      filled.add(target);
+    }
+    for (const { targets, value } of shared) {
+      for (const target of targets) if (!filled.has(target)) setMappedValue(normalized, target, value);
     }
 
     consolidateAddress(normalized);
@@ -530,6 +583,9 @@ function resolveHeaderTarget(label: string): FieldTarget | null {
   }
   const direct = HEADER_ALIASES[canonical];
   if (direct) return direct;
+  // Before the pipe sizes below: "90 mm Tee" is a fitting, not a length of 90 mm pipe.
+  const catalog = CATALOG_ALIASES.get(canonical);
+  if (catalog) return catalog;
 
   for (const [pipeAlias, pipeSize] of Object.entries(PIPE_HEADER_ALIASES)) {
     if (!canonical.includes(pipeAlias)) continue;
@@ -649,18 +705,26 @@ function setMappedValue(row: NormalizedImportRow, target: FieldTarget, value: Sh
     | "billingCompletion"
   >] as Record<string, unknown>;
 
-  section[key] = normalizeTypedValue(normalizedValue);
+  section[key] = normalizeTypedValue(normalizedValue, group, key);
 }
 
 function normalizeFieldValue(value: SheetCellValue) {
-  if (value instanceof Date) return value.toISOString();
+  // A date cell is that day (midnight UTC), kept as the app keeps its dates.
+  if (value instanceof Date) return value.toISOString().replace(/T00:00:00\.000Z$/, "");
+  // Excel's sums carry noise (11.649999999999999 for 11.65).
+  if (typeof value === "number" && !Number.isInteger(value)) return String(Number(value.toPrecision(12)));
   return normalizeText(value);
 }
 
-function normalizeTypedValue(value: string) {
+/** The billing columns that are a Yes / No; 1 / 0 mean that only here (elsewhere they are quantities). */
+const YES_NO_KEYS = new Set(["jobCardDone", "jmrDone", "jmrSubmittedInPbg", "giBillDone", "gcBillDone", "conversionBillDone"]);
+
+function normalizeTypedValue(value: string, group: string, key: string) {
+  // The JMR checklist is kept as the words themselves (Yes / No / NA).
+  if (group === "commissioningConversion" && key.startsWith("check")) return value;
   const lower = value.toLowerCase();
-  if (["yes", "true", "done", "completed", "1"].includes(lower)) return true;
-  if (["no", "false", "not done", "0"].includes(lower)) return false;
+  const yesNo = group === "billingCompletion" && YES_NO_KEYS.has(key);
+  if (["yes", "true", "done", "completed"].includes(lower) || (yesNo && lower === "1")) return true;
+  if (["no", "false", "not done"].includes(lower) || (yesNo && lower === "0")) return false;
   return value;
 }
-
