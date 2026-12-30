@@ -553,6 +553,16 @@ export const customersBulkController = {
     }
   },
 
+  async approve({ body, currentUser, set }: { body: { ids: string[] }; currentUser: AuthTokenPayload | null; set: SetContext }) {
+    try {
+      if (!currentUser) throw new Error("Authentication required");
+      return ok(await customersBulkService.bulkApprove(body.ids, currentUser), "Approved");
+    } catch (error) {
+      set.status = statusFromError(error);
+      return { success: false, message: errorMessage(error, "Unable to approve") };
+    }
+  },
+
   async giDrawing({
     body,
     currentUser,

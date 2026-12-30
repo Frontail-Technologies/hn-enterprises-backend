@@ -141,6 +141,7 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "POST /customers/field": bodyProject,
   "POST /customers/bulk/update": ({ user, body }) => checkLinks(user, (body.changes ?? {}) as Fields),
   "POST /customers/bulk/remark": open,
+  "POST /customers/bulk/approve": open,
   "POST /customers/bulk/gc-drawing": open,
   "POST /customers/bulk/gi-drawing": open,
   "POST /customers/bulk/delete": open,

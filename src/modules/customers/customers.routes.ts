@@ -28,7 +28,7 @@ import {
   upsertLmcPipeRecordBodySchema,
 } from "./customers.schema";
 import { replaceTempIdsBodySchema } from "./customers.schema";
-import { bulkDeleteBodySchema, bulkGcDrawingBodySchema, bulkGiDrawingBodySchema, bulkRemarkBodySchema, bulkUpdateBodySchema } from "./customers-bulk.schema";
+import { bulkApproveBodySchema, bulkDeleteBodySchema, bulkGcDrawingBodySchema, bulkGiDrawingBodySchema, bulkRemarkBodySchema, bulkUpdateBodySchema } from "./customers-bulk.schema";
 
 export const customersRoutes = new Elysia({ prefix: "/customers" })
   .use(auth)
@@ -347,6 +347,14 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     {
       body: bulkRemarkBodySchema,
       requireRole: ["super_admin", "admin", "supervisor"],
+    },
+  )
+  .post(
+    "/bulk/approve",
+    ({ body, currentUser, set }) => customersBulkController.approve({ body, currentUser, set }),
+    {
+      body: bulkApproveBodySchema,
+      requireRole: ["super_admin", "admin"],
     },
   )
   .post(

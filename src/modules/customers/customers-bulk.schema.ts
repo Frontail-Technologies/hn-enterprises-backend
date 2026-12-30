@@ -39,6 +39,11 @@ export const bulkGiDrawingBodySchema = t.Object({
   action: t.Union([t.Literal("remove"), t.Literal("restore")]),
 });
 
+/** Approves what the supervisors submitted; at most 100 customers a call (each approval notifies its supervisor). */
+export const bulkApproveBodySchema = t.Object({
+  ids: t.Array(t.String({ format: "uuid" }), { minItems: 1, maxItems: 100 }),
+});
+
 export const bulkUpdateBodySchema = t.Object({
   selection: bulkSelectionSchema,
   changes: t.Object({
