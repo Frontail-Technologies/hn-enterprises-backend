@@ -339,7 +339,7 @@ function conflictChecks(type: GenericEntityType, label: string): { when: SQL; me
           message: `Some customers of ${quoted} have BR/TR numbers that are now used by other customers, so it cannot be restored`,
         },
         {
-          when: sql`EXISTS (SELECT 1 FROM bills b JOIN jsonb_array_elements(src.data->'tables'->'bills') s ON b.normalized_bill_number = s->>'normalized_bill_number' AND b.bill_type::text = COALESCE(s->>'bill_type', 'standard'))`,
+          when: sql`EXISTS (SELECT 1 FROM bills b JOIN jsonb_array_elements(src.data->'tables'->'bills') s ON b.normalized_bill_number = s->>'normalized_bill_number' AND b.bill_type::text = COALESCE(s->>'bill_type', 'standard') AND b.bill_type::text <> 'client')`,
           message: `Some bills of ${quoted} have bill numbers that are now used by other bills, so it cannot be restored`,
         },
       ];
@@ -363,7 +363,7 @@ function conflictChecks(type: GenericEntityType, label: string): { when: SQL; me
     case "bill":
       return [
         { when: sql`NOT EXISTS (SELECT 1 FROM projects WHERE id = ${r("project_id")}::uuid)`, message: `The project of bill ${quoted} was deleted, so it cannot be restored` },
-        { when: sql`EXISTS (SELECT 1 FROM bills WHERE normalized_bill_number = ${r("normalized_bill_number")} AND bill_type::text = COALESCE(${r("bill_type")}, 'standard'))`, message: `Another bill now has the number ${quoted}, so it cannot be restored` },
+        { when: sql`EXISTS (SELECT 1 FROM bills WHERE normalized_bill_number = ${r("normalized_bill_number")} AND bill_type::text = COALESCE(${r("bill_type")}, 'standard') AND (bill_type::text <> 'client' OR project_id = ${r("project_id")}::uuid))`, message: `Another bill now has the number ${quoted}, so it cannot be restored` },
       ];
     case "wage":
       return [

@@ -1,9 +1,10 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { clientRaBills, deletedRecords, hddShots, mdpeLines, projectMarkers, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type HddShotLaying, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
+import { deletedRecords, hddShots, mdpeLines, projectMarkers, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type HddShotLaying, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
+import { lockingBill } from "@modules/client-billing/billed-shots";
 import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 
 export type LineInput = {
@@ -107,6 +108,21 @@ function keptSideRule(input: Partial<ShotInput>, existing: { plan: HddShotPlan |
   return { plan: { ...plan, pipeSideRule: existing.plan?.pipeSideRule === "shorter" ? ("shorter" as const) : undefined } };
 }
 
+/** What a client bill is worked out from: these can't change while the shot is on a submitted RA bill. */
+function billedFigures(shot: Pick<typeof hddShots.$inferSelect, "date" | "pipeSize" | "rodLengthMetres" | "rods" | "params" | "laying" | "plan">) {
+  const laying = Object.fromEntries(Object.entries(shot.laying ?? {}).filter(([, value]) => value !== undefined && value !== null && value !== "" && value !== 0).sort(([a], [b]) => a.localeCompare(b)));
+  return JSON.stringify([
+    shot.date?.slice(0, 10) ?? "",
+    shot.pipeSize ?? "",
+    Number(shot.rodLengthMetres),
+    (shot.rods ?? []).map((rod) => rod.distance),
+    String(shot.params?.drillingLength ?? "").trim(),
+    shot.params?.method === "open_cut",
+    laying,
+    (shot.plan?.stations ?? []).filter((station) => station.mark).map((station) => `${station.mark}|${station.markSize?.trim() ?? ""}`).sort(),
+  ]);
+}
+
 function lineValues(input: Partial<LineInput>) {
   return {
     ...(input.name !== undefined ? { name: input.name.trim() } : {}),
@@ -185,13 +201,19 @@ export const mdpeService = {
     const values = lineValues(input);
     // The graph is merged: the AS GRAPH page and the network map each send only their own parts.
     if (values.graph) values.graph = { ...(existing.graph ?? {}), ...values.graph };
+    // A shot without a size of its own is billed at the line's.
+    if (values.pipeSize !== undefined && values.pipeSize !== existing.pipeSize) {
+      const shots = await getDb().select({ id: hddShots.id, pipeSize: hddShots.pipeSize }).from(hddShots).where(eq(hddShots.lineId, id));
+      const billed = await lockingBill(existing.projectId, shots.filter((shot) => !shot.pipeSize).map((shot) => shot.id));
+      if (billed) throw new Error(`Shots of this line are billed at its pipe size on ${billed.raNo}. Reopen that bill to change the size`);
+    }
     const [line] = await getDb().update(mdpeLines).set({ ...values, updatedAt: new Date() }).where(eq(mdpeLines.id, id)).returning();
     return line;
   },
 
   /**
    * Moves a line added under the wrong project, with its shots and the map marks on it. Refused when
-   * any of it is in a submitted RA bill of the old project: it would be billed again in the new one.
+   * any of its shots is on a submitted RA bill of the old project: it would be billed again in the new one.
    */
   async moveLine(id: string, projectId: string, viewer: AuthTokenPayload) {
     const line = await lineOrThrow(id, viewer);
@@ -203,15 +225,8 @@ export const mdpeService = {
     if (!target) throw new Error("Project not found");
 
     const moved = await getDb().transaction(async (tx) => {
-      const shots = await tx.select({ date: hddShots.date, laying: hddShots.laying }).from(hddShots).where(eq(hddShots.lineId, id));
-      const marks = await tx.select({ date: projectMarkers.date }).from(projectMarkers).where(eq(projectMarkers.lineId, id));
-      const dates = [...shots.flatMap((shot) => [shot.date, shot.laying?.commissioningDate]), ...marks.map((mark) => mark.date)].flatMap((date) => (date ? [date.slice(0, 10)] : []));
-      const submitted = await tx
-        .select({ raNo: clientRaBills.raNo, from: clientRaBills.periodFrom, to: clientRaBills.periodTo, snapshot: clientRaBills.snapshot })
-        .from(clientRaBills)
-        .where(and(eq(clientRaBills.projectId, line.projectId), eq(clientRaBills.status, "submitted")));
-      // An opening bill imported from Excel was not made from the app's shots.
-      const billed = submitted.find((bill) => !bill.snapshot?.imported && dates.some((date) => date >= bill.from.slice(0, 10) && date <= bill.to.slice(0, 10)));
+      const shots = await tx.select({ id: hddShots.id }).from(hddShots).where(eq(hddShots.lineId, id));
+      const billed = await lockingBill(line.projectId, shots.map((shot) => shot.id), tx);
       if (billed) throw new Error(`This line is in the submitted RA bill ${billed.raNo}. Reopen that bill first, then move the line`);
 
       const updatedAt = new Date();
@@ -233,6 +248,9 @@ export const mdpeService = {
   async deleteLine(id: string, viewer: AuthTokenPayload) {
     const line = await lineOrThrow(id, viewer);
     await getDb().transaction(async (tx) => {
+      const shots = await tx.select({ id: hddShots.id }).from(hddShots).where(eq(hddShots.lineId, id));
+      const billed = await lockingBill(line.projectId, shots.map((shot) => shot.id), tx);
+      if (billed) throw new Error(`Shots of this line are on the submitted RA bill ${billed.raNo}. Reopen that bill to delete the line`);
       // Kept (with its shots) in the recycle bin so the delete can be undone.
       await snapshotRecords(tx, "mdpe_line", [id], viewer.id);
       await tx.delete(mdpeLines).where(eq(mdpeLines.id, id));
@@ -271,9 +289,14 @@ export const mdpeService = {
 
   async updateShot(id: string, input: Partial<ShotInput>, viewer: AuthTokenPayload) {
     const existing = await shotOrThrow(id, viewer);
+    const values = { ...shotValues(input), ...keptSideRule(input, existing) };
+    if (billedFigures(existing) !== billedFigures({ ...existing, ...values })) {
+      const billed = await lockingBill(existing.projectId, [id]);
+      if (billed) throw new Error(`Shot ${existing.shotNo} is on the submitted RA bill ${billed.raNo}: its date, size, lengths and fittings can't change. Reopen that bill first`);
+    }
     const [shot] = await getDb()
       .update(hddShots)
-      .set({ ...shotValues(input), ...keptSideRule(input, existing), updatedBy: viewer.id, updatedByName: await viewerName(viewer.id), updatedAt: new Date() })
+      .set({ ...values, updatedBy: viewer.id, updatedByName: await viewerName(viewer.id), updatedAt: new Date() })
       .where(and(eq(hddShots.id, id)))
       .returning();
     await auditService.log({ userId: viewer.id, module: "Projects", action: "Updated HDD Shot", recordId: id, projectId: existing.projectId, description: `Updated HDD shot ${shot.shotNo}` });
@@ -282,6 +305,8 @@ export const mdpeService = {
 
   async deleteShot(id: string, viewer: AuthTokenPayload) {
     const shot = await shotOrThrow(id, viewer);
+    const billed = await lockingBill(shot.projectId, [id]);
+    if (billed) throw new Error(`Shot ${shot.shotNo} is on the submitted RA bill ${billed.raNo}. Reopen that bill to delete it`);
     await getDb().transaction(async (tx) => {
       await snapshotRecords(tx, "hdd_shot", [id], viewer.id);
       await tx.delete(hddShots).where(eq(hddShots.id, id));

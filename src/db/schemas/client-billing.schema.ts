@@ -98,6 +98,8 @@ export type RaBillOverrides = {
   retentionRelease?: number;
   extraWork?: number;
   remarks?: string;
+  /** The HDD shots billed on this bill, as ticked. Not set (older drafts): the period's shots not billed yet. */
+  shotIds?: string[];
 };
 
 export type RaBillStatus = "draft" | "submitted";

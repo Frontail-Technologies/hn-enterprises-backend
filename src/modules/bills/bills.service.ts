@@ -209,11 +209,12 @@ function assertBillFigures(bill: {
   if (bill.billDate && bill.dueDate && bill.dueDate.getTime() < bill.billDate.getTime()) throw new Error("Due date can't be before the bill date");
 }
 
-async function assertBillNumberFree(tx: Pick<ReturnType<typeof getDb>, "select">, billNumber: string, billType: BillType, exceptId?: string) {
+/** Client (RA) bills are numbered per project, the others per type. */
+async function assertBillNumberFree(tx: Pick<ReturnType<typeof getDb>, "select">, billNumber: string, billType: BillType, projectId: string, exceptId?: string) {
   const [taken] = await tx
     .select({ id: bills.id })
     .from(bills)
-    .where(and(eq(bills.normalizedBillNumber, normalizeKey(billNumber)), eq(bills.billType, billType), exceptId ? ne(bills.id, exceptId) : undefined))
+    .where(and(eq(bills.normalizedBillNumber, normalizeKey(billNumber)), eq(bills.billType, billType), billType === "client" ? eq(bills.projectId, projectId) : undefined, exceptId ? ne(bills.id, exceptId) : undefined))
     .limit(1);
   if (taken) throw new Error(`Bill number ${billNumber} already exists`);
 }
@@ -302,7 +303,7 @@ export const billsService = {
       billDate: input.billDate ? new Date(input.billDate) : null,
       dueDate: input.dueDate ? new Date(input.dueDate) : null,
     });
-    await assertBillNumberFree(db, input.billNumber, input.billingType ?? "standard");
+    await assertBillNumberFree(db, input.billNumber, input.billingType ?? "standard", input.projectId);
     const [bill] = await db
       .insert(bills)
       .values({
@@ -356,7 +357,7 @@ export const billsService = {
         billDate: input.billDate ? new Date(input.billDate) : existing.billDate,
         dueDate: input.dueDate ? new Date(input.dueDate) : existing.dueDate,
       });
-      if (input.billNumber) await assertBillNumberFree(tx, input.billNumber, existing.billType, id);
+      if (input.billNumber || input.projectId) await assertBillNumberFree(tx, input.billNumber || existing.billNumber, existing.billType, input.projectId ?? existing.projectId, id);
       const [updated] = await tx
         .update(bills)
         .set({
