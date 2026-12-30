@@ -10,6 +10,8 @@ export type MaterialSections = {
   valvesRegulators?: unknown;
   mdpeFittings?: unknown;
   isometricDrawing?: { steps?: unknown[]; materials?: DrawingStockItem[] } | null;
+  /** GC: "4 MTR Under GC" + "4 MTR Above GC" are the 20 mm MDPE pipe the customer's connection used. */
+  lmcPipelineWork?: unknown;
 };
 export type WantedMaterial = { name: string; qty: number; unit: string; valveField?: string; mdpe?: boolean };
 type StockItem = { id: string; name: string; unit: string; archivedAt?: Date | null };
@@ -68,12 +70,39 @@ export function stockItemOf(item: WantedMaterial, stock: StockItem[]): StockItem
   return same.length === 1 ? same[0] : undefined;
 }
 
-/** Whether a save changed the material or the plumber (a new phone number doesn't touch the stock). */
+const metres = (value: unknown) => {
+  const parsed = Number(String(value ?? "").replace(/,/g, "").trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+/** The 20 mm MDPE pipe of the customer's GC: Under GC + Above GC metres. */
+export function pipeMetres(sections: MaterialSections) {
+  const gc = (sections.lmcPipelineWork ?? {}) as Record<string, unknown>;
+  return round(metres(gc.fourMetresUnderGc) + metres(gc.fourMetresAboveGc));
+}
+
+/** Whether this save filled in or changed Under / Above GC (a new customer: whether it has them). */
+export function pipeChanged(before: MaterialSections | null, after: MaterialSections) {
+  if (!before) return pipeMetres(after) > 0;
+  const gc = (sections: MaterialSections) => (sections.lmcPipelineWork ?? {}) as Record<string, unknown>;
+  return metres(gc(before).fourMetresUnderGc) !== metres(gc(after).fourMetresUnderGc) || metres(gc(before).fourMetresAboveGc) !== metres(gc(after).fourMetresAboveGc);
+}
+
+/** The stock master's 20 mm MDPE pipe: "20MM MDPE PIPE", else the one active item named like it. */
+export function pipeStockItem<T extends StockItem>(stock: T[]): T | undefined {
+  const exact = stock.find((row) => materialKey(row.name) === "20mmmdpepipe" && !row.archivedAt);
+  if (exact) return exact;
+  const like = stock.filter((row) => !row.archivedAt && /\b20\s*MM\b/i.test(row.name) && /MDPE/i.test(row.name) && /PIPE/i.test(row.name) && !/SADDLE|COUPLER|TEE|ELBOW|REDUCER|CAP|VALVE/i.test(row.name));
+  return like.length === 1 ? like[0] : undefined;
+}
+
+/** Whether a save changed the material, the 20 mm pipe or the plumber (a new phone number doesn't touch the stock). */
 export function materialsChanged(
   before: (MaterialSections & { plumberId: string | null }) | null,
   after: MaterialSections & { plumberId: string | null },
 ) {
   const print = (row: MaterialSections & { plumberId: string | null }) =>
     JSON.stringify([row.plumberId, customerMaterials(row).map((item) => [materialKey(item.name), item.qty]).sort()]);
+  if (pipeChanged(before, after)) return true;
   return before ? print(before) !== print(after) : customerMaterials(after).length > 0;
 }

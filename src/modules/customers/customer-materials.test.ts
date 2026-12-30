@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { customerMaterials, materialsChanged, stockItemOf } from "./customer-materials";
+import { customerMaterials, materialsChanged, pipeChanged, pipeMetres, pipeStockItem, stockItemOf } from "./customer-materials";
 
 const qty = (rows: { name: string; qty: number }[]) => Object.fromEntries(rows.map((row) => [row.name, row.qty]));
 
@@ -45,5 +45,37 @@ describe("customer materials for the stock", () => {
     expect(materialsChanged(row, { ...row, plumberId: "q" })).toBe(true);
     expect(materialsChanged(row, { ...row, fittingsAccessories: { materials: { TEE: "1" } } })).toBe(true);
     expect(materialsChanged(null, { plumberId: "p" })).toBe(false);
+  });
+});
+
+describe("20 mm MDPE pipe from the GC", () => {
+  const gc = (under: string, above: string) => ({ lmcPipelineWork: { fourMetresUnderGc: under, fourMetresAboveGc: above } });
+  test("is Under GC + Above GC metres; blanks and text count as 0", () => {
+    expect(pipeMetres(gc("4", "3.5"))).toBe(7.5);
+    expect(pipeMetres(gc("", "2"))).toBe(2);
+    expect(pipeMetres(gc("abc", ""))).toBe(0);
+    expect(pipeMetres({})).toBe(0);
+  });
+  test("changes only when Under or Above GC is filled in or changed", () => {
+    expect(pipeChanged(gc("4", "3"), gc("4", "3"))).toBe(false);
+    expect(pipeChanged(gc("4", "3"), gc("4.0", "3"))).toBe(false);
+    expect(pipeChanged(gc("", ""), gc("4", ""))).toBe(true);
+    expect(pipeChanged(gc("4", "3"), gc("5", "3"))).toBe(true);
+    expect(pipeChanged(null, gc("4", "3"))).toBe(true);
+    expect(pipeChanged(null, gc("", ""))).toBe(false);
+  });
+  test("a pipe change alone counts as a material change; a fitting change doesn't touch the pipe check", () => {
+    expect(materialsChanged({ plumberId: "p", ...gc("4", "3") }, { plumberId: "p", ...gc("6", "3") })).toBe(true);
+    expect(pipeChanged({ ...gc("4", "3"), mdpeFittings: {} }, { ...gc("4", "3"), mdpeFittings: { materials: { "SADDLE 63X20 MM": "1" } } })).toBe(false);
+  });
+  test("is the stock master's 20 mm MDPE pipe, not a 20 mm fitting or a 120 mm pipe", () => {
+    const stock = [
+      { id: "a", name: "MDPE SADDLE 63X20 MM", unit: "Nos" },
+      { id: "b", name: "120MM MDPE PIPE", unit: "Meter" },
+      { id: "c", name: "20MM MDPE PIPE", unit: "Meter" },
+    ];
+    expect(pipeStockItem(stock)?.id).toBe("c");
+    expect(pipeStockItem([{ id: "d", name: "MDPE PIPE 20 MM (PE100)", unit: "Meter" }, stock[0]])?.id).toBe("d");
+    expect(pipeStockItem([stock[0], stock[1]])).toBeUndefined();
   });
 });

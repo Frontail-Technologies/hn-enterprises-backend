@@ -5,7 +5,7 @@ import { assertCustomerAccess, ensureProjectMembers } from "@modules/projects/pr
 import { heldSource, reversalOf } from "@modules/materials/materials.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
-import { customerMaterials, materialsChanged, stockItemOf, type DrawingStockItem, type MaterialSections } from "./customer-materials";
+import { customerMaterials, materialsChanged, pipeChanged, pipeMetres, pipeStockItem, stockItemOf, type DrawingStockItem, type MaterialSections } from "./customer-materials";
 
 /**
  * Who took the material from the store: a plumber (their plumber balance), the customer's own
@@ -23,7 +23,16 @@ export type DrawingStockRow = {
   held: number;
   /** How much more has to be issued to the plumber for this ("kitna laana hai"). */
   short: number;
+  /** The 20 mm MDPE pipe from the GC (Under + Above GC), shown apart in the preview. */
+  pipe?: boolean;
 };
+
+/**
+ * The 20 mm MDPE pipe of the customer's GC, on its own: entered only going forward (see matchStock).
+ * `entered`: this customer has a pipe entry already; `included`: it is (or would be) in the stock;
+ * `byHand`: entered by hand for this customer, so it is left out.
+ */
+export type PipeStock = { name: string; unit: string; qty: number; materialId: string | null; held: number; short: number; entered: boolean; included: boolean; byHand: boolean };
 
 /** What a save did to the stock, for the message on screen. */
 export type StockEntryResult = {
@@ -37,6 +46,8 @@ export type StockEntryResult = {
   missing?: string[];
   short?: { name: string; qty: number; unit: string }[];
   byHand?: string[];
+  /** The 20 mm pipe was entered by hand for this customer: left out (the rest went in). */
+  pipeByHand?: string;
 };
 
 /** The reference every consumption entered for a customer's material carries (drawing button or save). */
@@ -59,7 +70,16 @@ const LIVE = sql`(${materialTransactions.linkType} IS NULL OR ${materialTransact
 async function matchStock(
   customerId: string,
   currentUser: AuthTokenPayload,
-  options: { items?: DrawingStockItem[]; holder?: DrawingStockHolder; confirm: boolean; button: boolean },
+  options: {
+    items?: DrawingStockItem[];
+    holder?: DrawingStockHolder;
+    confirm: boolean;
+    button: boolean;
+    /** A save: whether it filled in or changed Under / Above GC (the 20 mm pipe). */
+    pipeChanged?: boolean;
+    /** The button: the admin's choice for the 20 mm pipe (default: yes if it was entered before). */
+    includePipe?: boolean;
+  },
 ) {
   const db = getDb();
   const { holder = {}, confirm, button } = options;
@@ -91,7 +111,8 @@ async function matchStock(
 
     const drawing = customer.isometricDrawing;
     const wanted = customerMaterials(customer as MaterialSections, options.items ?? drawing?.materials ?? []);
-    const stock = wanted.length ? await tx.select({ id: materials.id, name: materials.name, unit: materials.unit, archivedAt: materials.archivedAt }).from(materials).orderBy(materials.name) : [];
+    const pipeQty = pipeMetres(customer as MaterialSections);
+    const stock = await tx.select({ id: materials.id, name: materials.name, unit: materials.unit, archivedAt: materials.archivedAt }).from(materials).orderBy(materials.name);
     // Two names of one stock item add up.
     const byMaterial = new Map<string, DrawingStockRow>();
     const rows: DrawingStockRow[] = [];
@@ -106,9 +127,43 @@ async function matchStock(
       if (material) byMaterial.set(material.id, row);
       rows.push(row);
     }
-    const ids = [...byMaterial.keys()];
 
-    const holdings = ids.length
+    // The 20 mm MDPE pipe (Under + Above GC), going forward only. A save enters it when it filled in
+    // or changed those metres, or when this customer has a pipe entry already (that entry then follows
+    // the metres, and goes at 0). Old customers aren't swept in by a fitting or plumber change; the
+    // button shows it apart for the admin to decide. A pipe entered by hand for the customer is left out.
+    const pipeItem = pipeStockItem(stock);
+    const pipeListed = pipeItem ? byMaterial.has(pipeItem.id) : false; // picked in a list: the list counts
+    const pipeEntered = pipeItem ? earlier.some((entry) => entry.materialId === pipeItem.id) : false;
+    const [pipeHand] = pipeItem
+      ? await tx
+          .select({ id: materialTransactions.id })
+          .from(materialTransactions)
+          .where(
+            and(
+              eq(materialTransactions.customerId, customerId),
+              inArray(materialTransactions.type, ["consumption", "pbg_consumption"]),
+              eq(materialTransactions.materialId, pipeItem.id),
+              or(isNull(materialTransactions.referenceNo), ne(materialTransactions.referenceNo, reference)),
+              LIVE,
+            ),
+          )
+          .limit(1)
+      : [];
+    const pipeWanted = button ? (options.includePipe ?? pipeEntered) : Boolean(options.pipeChanged) || pipeEntered;
+    const pipeIncluded = Boolean(pipeItem) && !pipeListed && !pipeHand && pipeWanted;
+    const pipeRow: DrawingStockRow | null =
+      pipeItem && !pipeListed && (pipeQty > 0 || pipeEntered) ? { name: pipeItem.name, unit: pipeItem.unit, qty: pipeQty, materialId: pipeItem.id, held: 0, short: 0, pipe: true } : null;
+    if (pipeRow && pipeIncluded && pipeQty > 0) {
+      byMaterial.set(pipeItem!.id, pipeRow);
+      rows.push(pipeRow);
+    }
+    // Not wanted this time: its entry (if any) is left as it is, not taken back.
+    const untouched = new Set<string>(pipeItem && !pipeIncluded && !pipeListed ? [pipeItem.id] : []);
+    const ids = [...byMaterial.keys()];
+    const heldIds = [...new Set([...ids, ...(pipeRow?.materialId ? [pipeRow.materialId] : [])])];
+
+    const holdings = heldIds.length
       ? await tx
           .select({
             materialId: materialTransactions.materialId,
@@ -121,10 +176,12 @@ async function matchStock(
               ELSE 0 END), 0)`,
           })
           .from(materialTransactions)
-          .where(and(eq(materialTransactions.plumberId, plumber.id), inArray(materialTransactions.materialId, ids)))
+          .where(and(eq(materialTransactions.plumberId, plumber.id), inArray(materialTransactions.materialId, heldIds)))
           .groupBy(materialTransactions.materialId)
       : [];
-    for (const [id, row] of byMaterial) {
+    const withPipe = new Map(byMaterial);
+    if (pipeRow?.materialId) withPipe.set(pipeRow.materialId, pipeRow);
+    for (const [id, row] of withPipe) {
       const own = earlier.filter((entry) => entry.materialId === id && entry.plumberId === plumber.id).reduce((sum, entry) => sum + Number(entry.quantity), 0);
       row.held = round(Number(holdings.find((item) => item.materialId === id)?.held ?? 0) + own);
       row.short = round(Math.max(0, row.qty - Math.max(row.held, 0)));
@@ -147,9 +204,12 @@ async function matchStock(
           )
       : [];
     const byHand = hand.map((row) => row.name);
-    const summary = { customer, plumber, supervisor, earlierEntries: earlier.length, rows, byHand, posted: 0, removed: 0 };
+    const pipe: PipeStock | null = pipeRow
+      ? { name: pipeRow.name, unit: pipeRow.unit, qty: pipeRow.qty, materialId: pipeRow.materialId, held: pipeRow.held, short: pipeRow.short, entered: pipeEntered, included: pipeIncluded && pipeQty > 0, byHand: Boolean(pipeHand) }
+      : null;
+    const summary = { customer, plumber, supervisor, earlierEntries: earlier.length, rows, byHand, pipe, posted: 0, removed: 0 };
     if (!confirm || (byHand.length && !button)) return summary;
-    if (button && !ids.length) throw new Error("None of the customer's material is in the stock master yet");
+    if (button && !ids.length && !earlier.length) throw new Error("None of the customer's material is in the stock master yet");
 
     // A drawing saved before its materials were kept with it: what it entered and the lists don't have (the pipe) stays.
     const drawingUnknown = !options.items && Boolean(drawing?.steps?.length) && !drawing?.materials;
@@ -157,6 +217,7 @@ async function matchStock(
     const dates = new Map<string, Date>();
     const supervisors = new Map<string, { id: string | null; name: string | null }>();
     for (const id of new Set(earlier.map((entry) => entry.materialId))) {
+      if (untouched.has(id)) continue;
       const entries = earlier.filter((entry) => entry.materialId === id);
       const want = byMaterial.get(id);
       if (!want && drawingUnknown) continue;
@@ -228,9 +289,11 @@ export async function stockFromDrawing(
   confirm: boolean,
   currentUser: AuthTokenPayload,
   holder: DrawingStockHolder = {},
+  /** The 20 mm MDPE pipe: the admin's tick (left out: yes if it was entered before). */
+  includePipe?: boolean,
 ) {
   await assertCustomerAccess(currentUser, customerId);
-  const done = await matchStock(customerId, currentUser, { items, holder, confirm, button: true });
+  const done = await matchStock(customerId, currentUser, { items, holder, confirm, button: true, includePipe });
   if (!done.plumber) throw new Error("Pick the plumber who took the material (the customer has none assigned)");
   return {
     plumberId: done.plumber.id,
@@ -238,7 +301,9 @@ export async function stockFromDrawing(
     supervisorId: done.supervisor?.id ?? null,
     supervisorName: done.supervisor?.name ?? null,
     earlierEntries: done.earlierEntries,
-    rows: done.rows,
+    // The 20 mm pipe comes apart (`pipe`), with the admin's tick.
+    rows: done.rows.filter((row) => !row.pipe),
+    pipe: done.pipe,
     byHand: done.byHand,
     posted: done.posted,
   };
@@ -256,12 +321,15 @@ export async function stockAfterSave(
 ): Promise<StockEntryResult | null> {
   try {
     if (!materialsChanged(before, after)) return null;
-    const done = await matchStock(after.id, currentUser, { confirm: true, button: false });
-    if (!done.plumber) return customerMaterials(after).length ? { state: "noPlumber" } : null;
+    const pipeNow = pipeChanged(before, after);
+    const done = await matchStock(after.id, currentUser, { confirm: true, button: false, pipeChanged: pipeNow });
+    if (!done.plumber) return customerMaterials(after).length || (pipeNow && pipeMetres(after) > 0) ? { state: "noPlumber" } : null;
     const missing = done.rows.filter((row) => !row.materialId).map((row) => row.name);
-    if (done.byHand.length) return { state: "byHand", plumberName: done.plumber.name, byHand: done.byHand, missing };
+    // A hand-entered 20 mm pipe only leaves the pipe out; it's said along with the rest.
+    const pipeByHand = done.pipe?.byHand && (pipeNow || done.pipe.entered) ? done.pipe.name : undefined;
+    if (done.byHand.length) return { state: "byHand", plumberName: done.plumber.name, byHand: done.byHand, missing, pipeByHand };
     const short = done.rows.filter((row) => row.materialId && row.short > 0).map((row) => ({ name: row.name, qty: row.short, unit: row.unit }));
-    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short };
+    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short, pipeByHand };
   } catch (error) {
     console.error("Customer material to stock failed", after.id, error);
     return { state: "failed" };
