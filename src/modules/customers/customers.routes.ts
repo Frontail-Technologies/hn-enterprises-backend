@@ -293,6 +293,8 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         fittingsAccessories: t.Optional(t.Record(t.String({ maxLength: 60 }), t.String({ maxLength: 20 }))),
         // Typed fields the user chose to replace with the drawing's number ("section.field").
         replace: t.Optional(t.Array(t.String({ maxLength: 100 }), { maxItems: 100 })),
+        // false: don't enter the material in stock now (the desktop asks first).
+        stock: t.Optional(t.Boolean()),
       }),
       beforeHandle: lockGuard("customer", "edit"),
       requireRole: ["super_admin", "admin"],

@@ -507,7 +507,11 @@ export const customersService = {
   },
 
   /** Replace the customer's isometric drawing (admins only; the route checks the role). */
-  async saveIsometricDrawing(id: string, drawing: Omit<CustomerIsometricDrawing, "updatedAt" | "updatedByName">, currentUser: AuthTokenPayload) {
+  async saveIsometricDrawing(
+    id: string,
+    { stock = true, ...drawing }: Omit<CustomerIsometricDrawing, "updatedAt" | "updatedByName"> & { stock?: boolean },
+    currentUser: AuthTokenPayload,
+  ) {
     await assertCustomerAccess(currentUser, id);
     const existing = await getCustomerOrThrow(id);
     const [editor] = await getDb().select({ name: users.name }).from(users).where(eq(users.id, currentUser.id)).limit(1);
@@ -535,7 +539,8 @@ export const customersService = {
       title: existing.isometricDrawing ? "Isometric drawing updated" : "Isometric drawing created",
       description: `${drawing.steps.length} step${drawing.steps.length === 1 ? "" : "s"} in the drawing`,
     });
-    const stockEntry = await stockAfterSave(existing, { ...existing, isometricDrawing: value }, currentUser);
+    // stock false: the desktop asks whether to enter it, and enters it with the stock button.
+    const stockEntry = stock ? await stockAfterSave(existing, { ...existing, isometricDrawing: value }, currentUser) : null;
     return { ...(customer?.isometricDrawing ?? value), stockEntry };
   },
 
@@ -546,7 +551,7 @@ export const customersService = {
    */
   async fillMaterialFromDrawing(
     id: string,
-    input: Partial<Record<"giMeasurements" | "valvesRegulators" | "fittingsAccessories", Record<string, string>>> & { replace?: string[] },
+    input: Partial<Record<"giMeasurements" | "valvesRegulators" | "fittingsAccessories", Record<string, string>>> & { replace?: string[]; stock?: boolean },
     currentUser: AuthTokenPayload,
   ) {
     const replace = new Set(input.replace ?? []);
@@ -626,7 +631,7 @@ export const customersService = {
       title: "Material filled from the isometric drawing",
       description: filled.map((item) => `${item.field} ${item.value}`).join(", "),
     });
-    const stockEntry = await stockAfterSave(existing, { ...existing, ...sections }, currentUser);
+    const stockEntry = input.stock === false ? null : await stockAfterSave(existing, { ...existing, ...sections }, currentUser);
     return { filled, stockEntry };
   },
 

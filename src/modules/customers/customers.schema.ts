@@ -184,6 +184,8 @@ export const saveIsometricDrawingBodySchema = t.Object({
   materials: t.Optional(
     t.Array(t.Object({ name: t.String({ minLength: 1, maxLength: 200 }), qty: t.Number({ minimum: 0, maximum: 100000 }), unit: t.String({ maxLength: 20 }) }), { maxItems: 200 }),
   ),
+  // false: don't enter the material in stock on this save (the desktop asks first, then uses the stock button).
+  stock: t.Optional(t.Boolean()),
 });
 
 export const createCustomerNoteBodySchema = t.Object({
