@@ -5,7 +5,7 @@ import { snapshotRecords } from "@modules/recycle-bin/recycle-bin.service";
 import { isForeignKeyViolation, toEntityInUseError, toSearchPattern } from "@utils";
 import { auditService, permissionService } from "@services";
 import type { AuthTokenPayload } from "@types";
-import { getStatKeyCondition } from "./customers.service";
+import { customersService, getStatKeyCondition } from "./customers.service";
 import { assertCustomersDeletable, prepareCustomersDelete, type CustomerDeleteOptions } from "./customers-deletion.service";
 import { accessibleProjectIds, ensureProjectMembers, inProjects, isProjectScoped } from "@modules/projects/project-access.service";
 
@@ -44,6 +44,8 @@ export type CustomerBulkChanges = {
   gcBillDone?: boolean;
   conversionBillDone?: boolean;
 };
+
+import { REVIEW_SECTIONS, reviewState, type ReviewSectionKey } from "./section-review";
 
 export type GcDrawingAction = "remove" | "restore" | "auto";
 
@@ -457,6 +459,33 @@ export const customersBulkService = {
       });
     }
     return { count: done };
+  },
+
+  /**
+   * Approves every section of these customers that waits for approval, as Approve on the customer
+   * page does (marked done, history, the supervisor told). Drafts and sent-back sections are not
+   * touched; locked customers are left out and counted.
+   */
+  async bulkApprove(customerIds: string[], currentUser: AuthTokenPayload) {
+    const ids = await resolveSelectionIds({ mode: "ids", ids: customerIds }, currentUser);
+    const rows = ids.length ? await getDb().select().from(customers).where(inArray(customers.id, ids)) : [];
+    let sections = 0;
+    let approved = 0;
+    let locked = 0;
+    for (const row of rows) {
+      const waiting = (Object.keys(REVIEW_SECTIONS) as ReviewSectionKey[]).filter((key) => reviewState(row[key]) === "submitted");
+      if (!waiting.length) continue;
+      if (row.lockedAt) {
+        locked += 1;
+        continue;
+      }
+      for (const key of waiting) {
+        await customersService.reviewSection(row.id, key, "approve", undefined, currentUser);
+        sections += 1;
+      }
+      approved += 1;
+    }
+    return { customers: approved, sections, locked };
   },
 
   /**
