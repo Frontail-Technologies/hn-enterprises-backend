@@ -48,6 +48,12 @@ export type StockEntryResult = {
   byHand?: string[];
   /** The 20 mm pipe was entered by hand for this customer: left out (the rest went in). */
   pipeByHand?: string;
+  /**
+   * The 20 mm pipe has metres but wasn't entered by this save (the plumber was only now set on a
+   * customer saved without one, or a hand-entered material stopped the whole entry): enter it with
+   * the button, ticked.
+   */
+  pipeNotEntered?: string;
 };
 
 /** The reference every consumption entered for a customer's material carries (drawing button or save). */
@@ -327,9 +333,18 @@ export async function stockAfterSave(
     const missing = done.rows.filter((row) => !row.materialId).map((row) => row.name);
     // A hand-entered 20 mm pipe only leaves the pipe out; it's said along with the rest.
     const pipeByHand = done.pipe?.byHand && (pipeNow || done.pipe.entered) ? done.pipe.name : undefined;
-    if (done.byHand.length) return { state: "byHand", plumberName: done.plumber.name, byHand: done.byHand, missing, pipeByHand };
+    // A hand-entered material stops the whole entry: the pipe it would have entered is stopped too.
+    if (done.byHand.length) {
+      const pipeNotEntered = done.pipe?.included && !done.pipe.entered ? done.pipe.name : undefined;
+      return { state: "byHand", plumberName: done.plumber.name, byHand: done.byHand, missing, pipeByHand, pipeNotEntered };
+    }
+    // The plumber only now set on a customer saved without one: the pipe already had its metres, so it
+    // isn't entered by itself (it isn't "this save's" pipe), but say so, for the button.
+    const plumberJustSet = Boolean(before && !before.plumberId && after.plumberId);
+    const pipeNotEntered =
+      plumberJustSet && !pipeNow && done.pipe && done.pipe.qty > 0 && !done.pipe.entered && !done.pipe.byHand ? done.pipe.name : undefined;
     const short = done.rows.filter((row) => row.materialId && row.short > 0).map((row) => ({ name: row.name, qty: row.short, unit: row.unit }));
-    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short, pipeByHand };
+    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short, pipeByHand, pipeNotEntered };
   } catch (error) {
     console.error("Customer material to stock failed", after.id, error);
     return { state: "failed" };
