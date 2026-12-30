@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   index,
   jsonb,
@@ -68,10 +68,9 @@ export const bills = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    normalizedBillNumberIdx: uniqueIndex("bills_type_normalized_bill_number_idx").on(
-      table.billType,
-      table.normalizedBillNumber,
-    ),
+    // Our own and HN bills: one number per type. Client (RA) bills: one number per project.
+    ownNumberIdx: uniqueIndex("bills_own_type_number_idx").on(table.billType, table.normalizedBillNumber).where(sql`${table.billType} <> 'client'`),
+    clientNumberIdx: uniqueIndex("bills_client_project_number_idx").on(table.projectId, table.normalizedBillNumber).where(sql`${table.billType} = 'client'`),
     typeIdx: index("bills_type_idx").on(table.billType),
     projectIdx: index("bills_project_idx").on(table.projectId),
     statusIdx: index("bills_status_idx").on(table.status),

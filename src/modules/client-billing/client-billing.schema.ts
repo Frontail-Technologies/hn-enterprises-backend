@@ -52,6 +52,7 @@ const overridesSchema = t.Object({
   retentionRelease: t.Optional(t.Number()),
   extraWork: t.Optional(t.Number()),
   remarks: text(2000),
+  shotIds: t.Optional(t.Array(t.String({ format: "uuid" }), { maxItems: 5000 })),
 });
 
 export const raBillBodySchema = t.Object({

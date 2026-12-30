@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lt, max } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, max, ne } from "drizzle-orm";
 import { getDb } from "@db";
 import {
   appSettings,
@@ -22,6 +22,7 @@ import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import { R2_PUBLIC_URL } from "@constants";
 import { BILL_STATUS_SQL, NET_PAYABLE_SQL, PENDING_SQL } from "@modules/bills/bills.service";
+import { billedShots, shotIdsOf } from "./billed-shots";
 import { inventorySivs, withInventorySivs } from "./inventory-sivs";
 import type { AuthTokenPayload } from "@types";
 
@@ -96,10 +97,10 @@ async function writeLedger(
     updatedBy: viewer.id,
     updatedAt: new Date(),
   };
-  // The ledger row this bill made before, else one with the same bill no. (an earlier import of it).
+  // The ledger row this bill made before, else one of the project with the same bill no. (an earlier import of it).
   const [existing] = bill.ledgerBillId
     ? await tx.select({ id: bills.id }).from(bills).where(eq(bills.id, bill.ledgerBillId)).limit(1)
-    : await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, ledger.normalizedBillNumber))).limit(1);
+    : await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.projectId, bill.projectId), eq(bills.normalizedBillNumber, ledger.normalizedBillNumber))).limit(1);
   if (existing) {
     await tx.update(bills).set(ledger).where(eq(bills.id, existing.id));
     return existing.id;
@@ -280,6 +281,8 @@ export const clientBillingService = {
     const byCustomer = new Map<string, typeof pipes>();
     for (const pipe of pipes) byCustomer.set(pipe.customerId, [...(byCustomer.get(pipe.customerId) ?? []), pipe]);
     const num = (value: unknown) => {
+      // Older sheet imports kept a quantity of 1 as true (and 0 as false).
+      if (value === true || value === "true") return 1;
       const parsed = Number(String(value ?? "").replace(/,/g, "").trim());
       return Number.isFinite(parsed) ? parsed : 0;
     };
@@ -595,7 +598,7 @@ export const clientBillingService = {
         const [clash] = await tx
           .select({ id: bills.id })
           .from(bills)
-          .where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, normalizeKey(billNumber))))
+          .where(and(eq(bills.billType, "client"), eq(bills.projectId, bill.projectId), eq(bills.normalizedBillNumber, normalizeKey(billNumber))))
           .limit(1);
         if (clash && clash.id !== bill.ledgerBillId) throw new Error(`Client bill ${billNumber} already exists`);
         await tx
@@ -690,7 +693,9 @@ export const clientBillingService = {
     // Locked through its Payments row (the bills ledger's lock).
     const [ledger] = bill.ledgerBillId ? await db.select({ lockedAt: bills.lockedAt, lockedByName: bills.lockedByName }).from(bills).where(eq(bills.id, bill.ledgerBillId)).limit(1) : [];
     const lock = { isLocked: Boolean(ledger?.lockedAt), lockedByName: ledger?.lockedByName ?? "" };
-    return { bill, project, company, previous: previous ?? null, sor, shots: withMarks, markers, sivs, lock };
+    // Shots on another submitted bill: not offered on this one.
+    const billed = await billedShots(bill.projectId, shots, bill.id);
+    return { bill, project, company, previous: previous ?? null, sor, shots: withMarks, billed, markers, sivs, lock };
   },
 
   /** Freezes the bill (its tabs and cumulative lines) and puts it in the Client Billing ledger. */
@@ -700,16 +705,33 @@ export const clientBillingService = {
     const db = getDb();
     return db.transaction(async (tx) => {
       const billNumber = bill.invoiceNo?.trim() || bill.raNo;
-      if (!bill.ledgerBillId) {
-        const [clash] = await tx.select({ id: bills.id }).from(bills).where(and(eq(bills.billType, "client"), eq(bills.normalizedBillNumber, normalizeKey(billNumber)))).limit(1);
-        if (clash) throw new Error(`Client bill ${billNumber} already exists in Client Billing`);
-      }
+      const [clash] = await tx
+        .select({ id: bills.id })
+        .from(bills)
+        .where(and(eq(bills.billType, "client"), eq(bills.projectId, bill.projectId), eq(bills.normalizedBillNumber, normalizeKey(billNumber)), bill.ledgerBillId ? ne(bills.id, bill.ledgerBillId) : undefined))
+        .limit(1);
+      if (clash) throw new Error(`Client bill ${billNumber} already exists in Client Billing`);
+      // "Upto previous bill" is the last submitted bill's: bills go in order.
+      const others = await tx.select({ raNo: clientRaBills.raNo, sequence: clientRaBills.sequence, status: clientRaBills.status }).from(clientRaBills).where(eq(clientRaBills.projectId, bill.projectId));
+      const before = others.find((other) => other.sequence < bill.sequence && other.status === "draft");
+      if (before) throw new Error(`Submit ${before.raNo} first: this bill carries on from it`);
+      const after = others.find((other) => other.sequence > bill.sequence && other.status === "submitted");
+      if (after) throw new Error(`${after.raNo} is already submitted after this bill. Reopen it first`);
+      // A shot is billed once.
+      const chosen = shotIdsOf({ raNo: bill.raNo, overrides: bill.overrides, snapshot: input.snapshot });
+      const shots = chosen.length ? await tx.select({ id: hddShots.id, shotNo: hddShots.shotNo, laying: hddShots.laying, projectId: hddShots.projectId }).from(hddShots).where(inArray(hddShots.id, chosen)) : [];
+      if (shots.length !== chosen.length || shots.some((shot) => shot.projectId !== bill.projectId)) throw new Error("A chosen shot was deleted or moved to another project. Reload the bill and check its shots");
+      const billed = await billedShots(bill.projectId, shots, bill.id, tx);
+      const again = shots.find((shot) => billed[shot.id]);
+      if (again) throw new Error(`Shot ${again.shotNo}${again.laying?.reportNo ? ` (${again.laying.reportNo})` : ""} is already billed on ${billed[again.id]}`);
       const ledgerBillId = await writeLedger(tx, bill, input.totals, viewer);
       const [row] = await tx
         .update(clientRaBills)
         .set({
           status: "submitted",
           snapshot: input.snapshot,
+          // What was ticked, kept with the bill (also when the period's shots were taken as they were).
+          overrides: { ...(bill.overrides ?? {}), shotIds: chosen },
           totalExclGst: money(input.totals.totalExclGst),
           gst: money(input.totals.gst),
           totalInclGst: money(input.totals.totalInclGst),
@@ -740,12 +762,12 @@ export const clientBillingService = {
     await assertUnlocked(bill);
     if ((bill.snapshot as { imported?: boolean } | null)?.imported) throw new Error("This is the opening bill imported from Excel; import it again to change it");
     const [later] = await getDb()
-      .select({ raNo: clientRaBills.raNo })
+      .select({ id: clientRaBills.id, raNo: clientRaBills.raNo })
       .from(clientRaBills)
       .where(and(eq(clientRaBills.projectId, bill.projectId), eq(clientRaBills.status, "submitted")))
       .orderBy(desc(clientRaBills.sequence))
       .limit(1);
-    if (later && later.raNo !== bill.raNo) throw new Error(`Reopen ${later.raNo} first: it is built on this bill`);
+    if (later && later.id !== bill.id) throw new Error(`Reopen ${later.raNo} first: it is built on this bill`);
     const [row] = await getDb().update(clientRaBills).set({ status: "draft", submittedAt: null, updatedAt: new Date() }).where(eq(clientRaBills.id, id)).returning();
     await auditService.log({ userId: viewer.id, module: "Client Billing", action: "Reopened RA bill", recordId: id, projectId: bill.projectId, description: `RA bill ${bill.raNo} reopened` });
     return row;
