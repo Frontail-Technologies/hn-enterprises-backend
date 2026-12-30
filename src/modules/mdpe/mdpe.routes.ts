@@ -25,6 +25,7 @@ async function run<T>(set: { status?: number | string }, fallback: string, work:
 /**
  * MDPE lines (roads / sections of the network) and their HDD shots:
  * /mdpe-lines?projectId      list / create;  /mdpe-lines/:id  get (with shots) / patch / delete
+ * /mdpe-lines/:id/move       move the line to another project
  * /mdpe-lines/:id/shots      add a shot;     /hdd-shots/:id   get / patch / delete
  * /hdd-shots/import          read the client's "HDD DRILL PATH" workbook (nothing is saved)
  */
@@ -90,6 +91,12 @@ export const mdpeRoutes = new Elysia()
       })
       .delete("/:id", ({ params, currentUser, set }) => run(set, "Unable to delete the MDPE line", () => mdpeService.deleteLine(params.id, currentUser as AuthTokenPayload), "MDPE line deleted"), {
         params: id,
+        requireRole: ADMINS,
+      })
+      // Added under the wrong project: the line goes to the right one with its shots and map marks.
+      .post("/:id/move", ({ params, body, currentUser, set }) => run(set, "Unable to move the MDPE line", () => mdpeService.moveLine(params.id, body.projectId, currentUser as AuthTokenPayload), "MDPE line moved"), {
+        params: id,
+        body: t.Object({ projectId: t.String({ format: "uuid" }) }),
         requireRole: ADMINS,
       })
       .post("/:id/shots", ({ params, body, currentUser, set }) => run(set, "Unable to add the HDD shot", () => mdpeService.createShot(params.id, body, currentUser as AuthTokenPayload), "HDD shot added"), {

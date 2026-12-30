@@ -290,6 +290,7 @@ export const PROJECT_ADMIN_ROUTES: Record<string, Check> = {
   "GET /mdpe-lines/:id": open,
   "PATCH /mdpe-lines/:id": open,
   "DELETE /mdpe-lines/:id": open,
+  "POST /mdpe-lines/:id/move": open,
   "POST /mdpe-lines/:id/shots": open,
   "POST /hdd-shots/import": open,
   "GET /hdd-shots/:id": open,

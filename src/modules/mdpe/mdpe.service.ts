@@ -1,6 +1,6 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@db";
-import { hddShots, mdpeLines, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type HddShotLaying, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
+import { clientRaBills, deletedRecords, hddShots, mdpeLines, projectMarkers, projects, users, type HddRod, type HddShotParams, type HddShotPlan, type HddShotSheet, type HddShotLaying, type MdpeLineGraph, type MdpePipeSize } from "@db/schema";
 import { assertProjectAccess } from "@modules/projects/project-access.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
@@ -187,6 +187,47 @@ export const mdpeService = {
     if (values.graph) values.graph = { ...(existing.graph ?? {}), ...values.graph };
     const [line] = await getDb().update(mdpeLines).set({ ...values, updatedAt: new Date() }).where(eq(mdpeLines.id, id)).returning();
     return line;
+  },
+
+  /**
+   * Moves a line added under the wrong project, with its shots and the map marks on it. Refused when
+   * any of it is in a submitted RA bill of the old project: it would be billed again in the new one.
+   */
+  async moveLine(id: string, projectId: string, viewer: AuthTokenPayload) {
+    const line = await lineOrThrow(id, viewer);
+    await assertProjectAccess(viewer, projectId);
+    if (line.projectId === projectId) throw new Error("The line is already in this project");
+    const names = await getDb().select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, [line.projectId, projectId]));
+    const nameOf = (project: string) => names.find((row) => row.id === project)?.name;
+    const target = nameOf(projectId);
+    if (!target) throw new Error("Project not found");
+
+    const moved = await getDb().transaction(async (tx) => {
+      const shots = await tx.select({ date: hddShots.date, laying: hddShots.laying }).from(hddShots).where(eq(hddShots.lineId, id));
+      const marks = await tx.select({ date: projectMarkers.date }).from(projectMarkers).where(eq(projectMarkers.lineId, id));
+      const dates = [...shots.flatMap((shot) => [shot.date, shot.laying?.commissioningDate]), ...marks.map((mark) => mark.date)].flatMap((date) => (date ? [date.slice(0, 10)] : []));
+      const submitted = await tx
+        .select({ raNo: clientRaBills.raNo, from: clientRaBills.periodFrom, to: clientRaBills.periodTo, snapshot: clientRaBills.snapshot })
+        .from(clientRaBills)
+        .where(and(eq(clientRaBills.projectId, line.projectId), eq(clientRaBills.status, "submitted")));
+      // An opening bill imported from Excel was not made from the app's shots.
+      const billed = submitted.find((bill) => !bill.snapshot?.imported && dates.some((date) => date >= bill.from.slice(0, 10) && date <= bill.to.slice(0, 10)));
+      if (billed) throw new Error(`This line is in the submitted RA bill ${billed.raNo}. Reopen that bill first, then move the line`);
+
+      const updatedAt = new Date();
+      const [row] = await tx.update(mdpeLines).set({ projectId, updatedAt }).where(eq(mdpeLines.id, id)).returning();
+      await tx.update(hddShots).set({ projectId, updatedAt }).where(eq(hddShots.lineId, id));
+      await tx.update(projectMarkers).set({ projectId, updatedAt }).where(eq(projectMarkers.lineId, id));
+      // Its deleted shots still in the recycle bin come back in the new project too.
+      await tx
+        .update(deletedRecords)
+        .set({ data: sql`jsonb_set(${deletedRecords.data}, '{row,project_id}', to_jsonb(${projectId}::text))` })
+        .where(and(eq(deletedRecords.entityType, "hdd_shot"), sql`${deletedRecords.data}->'row'->>'line_id' = ${id}`));
+      return row;
+    });
+    const description = `Moved MDPE line "${line.name}" with its HDD shots from ${nameOf(line.projectId) ?? "another project"} to ${target}`;
+    await auditService.log({ userId: viewer.id, module: "Projects", action: "Moved MDPE Line", recordId: id, projectId, description });
+    return moved;
   },
 
   async deleteLine(id: string, viewer: AuthTokenPayload) {
