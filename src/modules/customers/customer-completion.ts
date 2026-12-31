@@ -7,6 +7,8 @@ export type SectionCompletionResult = {
   status: SectionStatus;
   requiredFields: string[];
   missingRequiredFields: string[];
+  /** Done from what is filled in (or billed), whether or not it was marked: reopening it changes nothing. */
+  byData?: boolean;
 };
 
 export type SectionCompletionKey =
@@ -381,6 +383,14 @@ function evaluateMilestone(
   };
 }
 
+/** A number above 0, as the SQL rule reads it (see `positive`). */
+const isPositive = (value: unknown) => /^\s*[0-9]*\.?[0-9]+\s*$/.test(String(value ?? "")) && Number(value) > 0;
+const GI_PIPE_KEYS = ["totalGiPipeHalfInch", "giPipeThreeQuarterInch", "giPipeOneInch", "giPipeOneAndHalfInch", "giPipeTwoInch"];
+
+/** Done by the same rule as the dashboard, the map and the project page (STAT_CONDITION_SQL), else as marked. */
+const orByData = (marked: SectionCompletionResult, done: boolean): SectionCompletionResult =>
+  done ? { status: "DONE", requiredFields: [], missingRequiredFields: [], byData: true } : marked;
+
 const LAYING_TERMINAL = new Set(["laying_completed", "not_required"]);
 const TESTING_TERMINAL = new Set(["testing_completed", "not_required"]);
 const PURGING_TERMINAL = new Set(["purging_completed", "not_required"]);
@@ -434,6 +444,7 @@ export function evaluateCustomerCompletion(
     mdpeFittings?: Dict;
     lmcPipelineWork?: Dict;
     commissioningConversion?: Dict;
+    billingCompletion?: Dict;
     progressMilestones?: Dict;
   },
   pipeRecords: LmcPipe[],
@@ -442,6 +453,10 @@ export function evaluateCustomerCompletion(
     string,
     SectionCompletionMeta | undefined
   >;
+  const billed = (key: string) => String((customer.billingCompletion ?? {})[key] ?? "") === "true";
+  const gi = customer.giMeasurements ?? {};
+  const gcWork = customer.lmcPipelineWork ?? {};
+  const meter = customer.commissioningConversion ?? {};
   return {
     survey: evaluateFieldDriven(
       customer.survey,
@@ -453,14 +468,14 @@ export function evaluateCustomerCompletion(
       COMMISSIONING_REQUIRED,
       COMMISSIONING_MEANINGFUL,
     ),
-    giMeasurements: evaluateExplicit(customer.giMeasurements),
+    giMeasurements: orByData(evaluateExplicit(customer.giMeasurements), billed("giBillDone") || GI_PIPE_KEYS.some((key) => isPositive(gi[key]))),
     valvesRegulators: evaluateExplicit(customer.valvesRegulators),
     fittingsAccessories: evaluateExplicit(customer.fittingsAccessories),
     mdpeFittings: evaluateExplicit(customer.mdpeFittings),
     lmc: evaluateLmc(pipeRecords, customer.lmcPipelineWork),
-    gc: evaluateMilestone(milestones.gc),
+    gc: orByData(evaluateMilestone(milestones.gc), billed("gcBillDone") || isPositive(gcWork.fourMetresUnderGc) || isPositive(gcWork.fourMetresAboveGc)),
     valveChamber: evaluateMilestone(milestones.valveChamber),
-    preCommissioning: evaluateMilestone(milestones.preCommissioning),
+    preCommissioning: orByData(evaluateMilestone(milestones.preCommissioning), Boolean(String(meter.meterNo ?? "").trim() && String(meter.installationDate ?? "").trim())),
     poleMarker: evaluateMilestone(milestones.poleMarker),
     routeMarker: evaluateMilestone(milestones.routeMarker),
     connection: evaluateMilestone(milestones.connection),
@@ -483,7 +498,7 @@ function positive(expr: string): string {
 }
 
 /** GI is done once its pipe is measured (any GI pipe size filled), or it was marked / approved done. */
-const GI_PIPE_FILLED_SQL = ["totalGiPipeHalfInch", "giPipeThreeQuarterInch", "giPipeOneInch", "giPipeOneAndHalfInch", "giPipeTwoInch"]
+const GI_PIPE_FILLED_SQL = GI_PIPE_KEYS
   .map((key) => positive(`gi_measurements->>'${key}'`))
   .join(" OR ");
 /** GC is done once the 20 mm service is laid (4 MTR under / above GC filled), or it was marked done. */
