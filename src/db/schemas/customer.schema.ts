@@ -190,6 +190,11 @@ type CustomerLmcCivilPayload = {
   paverBlocks?: string;
   malua?: string;
   hardRock?: string;
+  /** Who did the GC (blank: the customer's plumber): its pipe and fittings come from their balance. */
+  gcPlumberId?: string;
+  gcPlumberName?: string;
+  gcSupervisorId?: string;
+  gcSupervisorName?: string;
   civilRemarks?: string;
   civilEvidence?: Record<string, unknown>[];
   completion?: SectionCompletionMeta;

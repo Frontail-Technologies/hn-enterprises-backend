@@ -151,6 +151,8 @@ export const CUSTOMER_COLUMN_CATALOG: CustomerColumnCatalogEntry[] = [
   { key: "tfOneInch", label: 'TF 1"', group: "LMC", type: "num", width: 120 },
   { key: "lmcApprovalStatus", label: "LMC Approval Status", group: "LMC", type: "text", width: 160, defaultVisible: false },
   { key: "lmcApprovalComments", label: "LMC Approval Comments", group: "LMC", type: "text", width: 200, defaultVisible: false },
+  { key: "gcPlumberName", label: "GC Done By (Plumber)", group: "LMC", type: "text", width: 180 },
+  { key: "gcSupervisorName", label: "GC Supervisor", group: "LMC", type: "text", width: 160 },
   { key: "pcc", label: "PCC", group: "Civil", type: "num", width: 100 },
   { key: "rccNalaCrossing", label: "RCC / Nala Crossing", group: "Civil", type: "num", width: 170 },
   { key: "paverBlocks", label: "Paver Blocks", group: "Civil", type: "num", width: 140 },

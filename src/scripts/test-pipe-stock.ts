@@ -189,5 +189,47 @@ await give(plumberA.id, "purchase", 20);
   check("Drawing save with stock:false: pipe entry unchanged", (await pipeEntries(c.id)).length === 1);
 }
 
+// ---- GC done by another plumber: the GC pipe and fittings are theirs, the GI stays with the customer's plumber
+{
+  const [elbow] = await db.select().from(materials).where(sql`${materials.name} ilike '1/2" GI ELBOW'`).limit(1);
+  const [sup] = await db.select().from(users).where(eq(users.role, "supervisor")).limit(1);
+  const by = async (id: string) => Object.fromEntries((await allEntries(id)).map((e) => [e.materialId === pipe.id ? "pipe" : e.materialId === saddle.id ? "saddle" : "elbow", e.plumberId === plumberA.id ? "A" : "B"]));
+  const gi = { fittingsAccessories: { materials: { [elbow.name]: "3" } } };
+  const fittings = { mdpeFittings: { materials: { [saddle.name]: "1" } } };
+  const c = await newCustomer({ ...gi, ...fittings, lmcPipelineWork: { ...gc("4", "4"), gcPlumberId: plumberB.id, gcSupervisorId: sup.id } });
+  check("GC1 new customer: GI from A, pipe and saddle from B", JSON.stringify(Object.entries(await by(c.id)).sort()) === JSON.stringify([["elbow", "A"], ["pipe", "B"], ["saddle", "B"]]), await by(c.id));
+  check("GC1 the GC supervisor is on the GC entries only", (await allEntries(c.id)).every((e) => (e.supervisorId === sup.id) === (e.materialId !== elbow.id)));
+  check("GC1 the message names both", c.stockEntry?.plumberName === plumberA.name && c.stockEntry?.gcPlumberName === plumberB.name, c.stockEntry);
+  const ids = async () => (await allEntries(c.id)).map((e) => e.id).sort().join();
+  const before = await ids();
+  await update(c.id, { fittingsAccessories: { materials: { [elbow.name]: "4" } } });
+  check("GC2 a GI change leaves the GC entries as they are", (await allEntries(c.id)).filter((e) => e.materialId !== elbow.id).every((e) => before.includes(e.id)) && (await by(c.id)).elbow === "A");
+  await update(c.id, { lmcPipelineWork: { fourMetresUnderGc: "5" } });
+  check("GC3 metres changed without naming the GC plumber (mobile): still B, 9 m", (await by(c.id)).pipe === "B" && Number((await pipeEntries(c.id))[0].quantity) === 9, await by(c.id));
+  await update(c.id, { lmcPipelineWork: { gcSupervisorId: "" } });
+  check("GC4 supervisor cleared: off the entries", (await allEntries(c.id)).every((e) => !e.supervisorId) && (await by(c.id)).pipe === "B");
+  await update(c.id, { lmcPipelineWork: { gcPlumberId: "" } });
+  check("GC5 GC plumber cleared: all A, nothing twice", JSON.stringify(await by(c.id)) .match(/"B"/) === null && (await allEntries(c.id)).length === 3, await by(c.id));
+  // The dialog: GC plumber picked there is kept on the customer.
+  const preview = await stockFromDrawing(c.id, [], false, me, { plumberId: plumberA.id, gcPlumberId: plumberB.id });
+  check("GC6 preview names whose balance, and changes nothing", preview.hasGc && preview.rows.find((r) => r.materialId === saddle.id)?.plumberName === plumberB.name && !JSON.stringify(await by(c.id)).includes("B"), preview.rows);
+  await stockFromDrawing(c.id, [], true, me, { plumberId: plumberA.id, gcPlumberId: plumberB.id, gcSupervisorId: sup.id });
+  const [row] = await db.select().from(customers).where(eq(customers.id, c.id));
+  check("GC6 confirm: GC to B, kept on the customer with the names", (await by(c.id)).pipe === "B" && (await by(c.id)).elbow === "A" && row.lmcPipelineWork?.gcPlumberName === plumberB.name && row.lmcPipelineWork?.gcSupervisorName === sup.name && row.lmcPipelineWork?.fourMetresUnderGc === "5", row.lmcPipelineWork);
+  const kept = await ids();
+  await update(c.id, { mobileNumber: "7777777777" });
+  await stockFromDrawing(c.id, [], true, me, { plumberId: plumberA.id });
+  check("GC7 saved / entered again: nothing moves", (await ids()) === kept);
+}
+{
+  const c = await newCustomer({ plumberId: undefined, lmcPipelineWork: { ...gc("4", "4"), gcPlumberId: plumberB.id }, mdpeFittings: { materials: { [saddle.name]: "1" } } });
+  check("GC8 no customer plumber: the GC still goes to B", (await allEntries(c.id)).length === 2 && (await allEntries(c.id)).every((e) => e.plumberId === plumberB.id) && c.stockEntry?.state === "entered", c.stockEntry);
+}
+{
+  const c = await oldCustomer("4", "4");
+  const r = await update(c.id, { lmcPipelineWork: { gcPlumberId: plumberB.id } });
+  check("GC9 old customer, GC plumber named: pipe not swept in, but said", (await pipeEntries(c.id)).length === 0 && r.stockEntry?.pipeNotEntered === pipe.name, r.stockEntry);
+}
+
 console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nALL ${checks} PASSED`);
 process.exit(failures ? 1 : 0);

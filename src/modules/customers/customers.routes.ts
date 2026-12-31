@@ -253,7 +253,7 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
     async ({ params, body, currentUser, set }) => {
       try {
         if (!currentUser) throw new Error("Authentication required");
-        const result = await stockFromDrawing(params.id, body.items, body.confirm ?? false, currentUser, { plumberId: body.plumberId, supervisorId: body.supervisorId }, body.includePipe);
+        const result = await stockFromDrawing(params.id, body.items, body.confirm ?? false, currentUser, { plumberId: body.plumberId, supervisorId: body.supervisorId, gcPlumberId: body.gcPlumberId, gcSupervisorId: body.gcSupervisorId }, body.includePipe);
         return ok(result, body.confirm ? "Material entered in the stock sheet" : undefined);
       } catch (error) {
         set.status = statusFromError(error);
@@ -269,6 +269,9 @@ export const customersRoutes = new Elysia({ prefix: "/customers" })
         // The plumber who took it (default: the customer's plumber); a supervisor only by name.
         plumberId: t.Optional(t.String({ maxLength: 40 })),
         supervisorId: t.Optional(t.String({ maxLength: 40 })),
+        // Who did the GC ("" = the same plumber); kept on the customer when confirmed.
+        gcPlumberId: t.Optional(t.String({ maxLength: 40 })),
+        gcSupervisorId: t.Optional(t.String({ maxLength: 40 })),
         // The 20 mm MDPE pipe (Under + Above GC): the admin's tick; left out = yes if entered before.
         includePipe: t.Optional(t.Boolean()),
       }),
