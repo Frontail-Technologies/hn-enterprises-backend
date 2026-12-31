@@ -48,7 +48,7 @@ async function getSiteProgress(projectId: string) {
     SELECT ps.id, ps.name,
            (SELECT count(*)::int FROM customers c WHERE c.site_id = ps.id) AS customers,
            (SELECT coalesce(sum(r.length_metres), 0) FROM customer_lmc_pipe_records r JOIN customers c ON c.id = r.customer_id WHERE c.site_id = ps.id) AS "lmcMetres",
-           (SELECT ${giMetres("totalGiPipeHalfInch")} + ${giMetres("giPipeThreeQuarterInch")} + ${giMetres("giPipeOneInch")} + ${giMetres("giPipeOneAndHalfInch")} + ${giMetres("giPipeTwoInch")}
+           (SELECT ${giHalfInchMetres} + ${giMetres("giPipeThreeQuarterInch")} + ${giMetres("giPipeOneInch")} + ${giMetres("giPipeOneAndHalfInch")} + ${giMetres("giPipeTwoInch")}
               FROM customers c WHERE c.site_id = ps.id) AS "giMetres"
     FROM project_sites ps
     WHERE ps.project_id = ${projectId}
@@ -163,9 +163,15 @@ async function getExpenseTotal(projectId: string) {
   return { total: Number(row?.total ?? 0) };
 }
 
-/** First number in a free-text measurement ("12.5", "12.5 m", "12 mtr"); 0 when none. */
-const giMetres = (key: string) =>
-  sql.raw(`COALESCE(SUM(NULLIF(substring(COALESCE(c.gi_measurements->>'${key}', '') from '[0-9]+[.]?[0-9]*'), '')::numeric), 0)`);
+/** First number in a free-text measurement ("12.5", "12.5 m", "1,250.5", ".5"); 0 when none. */
+const giNumber = (key: string) => `COALESCE(NULLIF(substring(replace(COALESCE(c.gi_measurements->>'${key}', ''), ',', '') from '[0-9]*[.]?[0-9]+'), '')::numeric, 0)`;
+
+/** Metres of one GI size over the customers. */
+export const giMetres = (key: string) => sql.raw(`COALESCE(SUM(${giNumber(key)}), 0)`);
+
+/** The 1/2" metres: as typed, else TF + inlet + outlet less the other sizes (giHalfMetres in customer-gi-total.ts). */
+export const giHalfInchMetres = sql.raw(`COALESCE(SUM(CASE WHEN btrim(COALESCE(c.gi_measurements->>'totalGiPipeHalfInch', '')) <> '' THEN ${giNumber("totalGiPipeHalfInch")}
+  ELSE GREATEST(${["tfToRegulator", "inlet", "outlet"].map(giNumber).join(" + ")} - (${["giPipeThreeQuarterInch", "giPipeOneInch", "giPipeOneAndHalfInch", "giPipeTwoInch"].map(giNumber).join(" + ")}), 0) END), 0)`);
 
 /** Work done and billed on the project: LMC metres by pipe size, GI metres, bill amounts. */
 async function getWorkTotals(projectId: string) {
@@ -180,7 +186,7 @@ async function getWorkTotals(projectId: string) {
       ORDER BY r.pipe_size
     `),
     db.execute<{ halfInch: string; threeQuarterInch: string; oneInch: string; oneAndHalfInch: string; twoInch: string }>(sql`
-      SELECT ${giMetres("totalGiPipeHalfInch")} AS "halfInch",
+      SELECT ${giHalfInchMetres} AS "halfInch",
              ${giMetres("giPipeThreeQuarterInch")} AS "threeQuarterInch",
              ${giMetres("giPipeOneInch")} AS "oneInch",
              ${giMetres("giPipeOneAndHalfInch")} AS "oneAndHalfInch",
