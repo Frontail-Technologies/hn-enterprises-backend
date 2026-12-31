@@ -81,6 +81,9 @@ export function pipeMetres(sections: MaterialSections) {
   return round(metres(gc.fourMetresUnderGc) + metres(gc.fourMetresAboveGc));
 }
 
+/** Whether the customer has GC material: the 20 mm pipe or GC fittings. */
+export const hasGcMaterial = (sections: MaterialSections) => pipeMetres(sections) > 0 || customerMaterials(sections, []).some((item) => item.mdpe);
+
 /** Whether this save filled in or changed Under / Above GC (a new customer: whether it has them). */
 export function pipeChanged(before: MaterialSections | null, after: MaterialSections) {
   if (!before) return pipeMetres(after) > 0;
@@ -96,7 +99,15 @@ export function pipeStockItem<T extends StockItem>(stock: T[]): T | undefined {
   return like.length === 1 ? like[0] : undefined;
 }
 
-/** Whether a save changed the material, the 20 mm pipe or the plumber (a new phone number doesn't touch the stock). */
+const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
+/** Who did the customer's GC, when it is said on the GC tab (blank: the customer's plumber). */
+export function gcDoneBy(sections: MaterialSections) {
+  const gc = (sections.lmcPipelineWork ?? {}) as Record<string, unknown>;
+  return { plumberId: text(gc.gcPlumberId), supervisorId: text(gc.gcSupervisorId) };
+}
+
+/** Whether a save changed the material, the 20 mm pipe, who did the GC or the plumber (a new phone number doesn't touch the stock). */
 export function materialsChanged(
   before: (MaterialSections & { plumberId: string | null }) | null,
   after: MaterialSections & { plumberId: string | null },
@@ -104,5 +115,9 @@ export function materialsChanged(
   const print = (row: MaterialSections & { plumberId: string | null }) =>
     JSON.stringify([row.plumberId, customerMaterials(row).map((item) => [materialKey(item.name), item.qty]).sort()]);
   if (pipeChanged(before, after)) return true;
+  if (before && hasGcMaterial(after)) {
+    const [was, now] = [gcDoneBy(before), gcDoneBy(after)];
+    if (was.plumberId !== now.plumberId || was.supervisorId !== now.supervisorId) return true;
+  }
   return before ? print(before) !== print(after) : customerMaterials(after).length > 0;
 }

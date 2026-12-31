@@ -1,3 +1,4 @@
+import { giHalfMetres, giTotalMismatch } from "../customers/customer-gi-total";
 import { and, asc, desc, eq, inArray, lt, max, ne } from "drizzle-orm";
 import { getDb } from "@db";
 import {
@@ -240,7 +241,8 @@ export const clientBillingService = {
           meterNo: text(meter.meterNo),
           installationDate: text(meter.installationDate).slice(0, 10),
           commissioningDate: text(meter.commissioningDate).slice(0, 10),
-          giHalf: Math.round(num(gi.totalGiPipeHalfInch) * 100) / 100,
+          giHalf: giHalfMetres(gi),
+          giExpected: giTotalMismatch(gi),
           giThreeQuarter: Math.round(num(gi.giPipeThreeQuarterInch) * 100) / 100,
           giOne: Math.round(num(gi.giPipeOneInch) * 100) / 100,
           isolationHalf: num(valves.isolationValveHalfInch),

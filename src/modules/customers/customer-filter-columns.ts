@@ -169,6 +169,8 @@ const SECTION_FIELDS: Record<string, Record<string, string>> = {
     malua: "malua",
     hardRock: "hardRock",
     civilRemarks: "civilRemarks",
+    gcPlumberName: "gcPlumberName",
+    gcSupervisorName: "gcSupervisorName",
   },
   mdpe_fittings: {
     saddle90To32Mm: "saddle90To32Mm",

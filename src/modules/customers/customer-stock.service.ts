@@ -5,13 +5,19 @@ import { assertCustomerAccess, ensureProjectMembers } from "@modules/projects/pr
 import { heldSource, reversalOf } from "@modules/materials/materials.service";
 import { auditService } from "@services";
 import type { AuthTokenPayload } from "@types";
-import { customerMaterials, materialsChanged, pipeChanged, pipeMetres, pipeStockItem, stockItemOf, type DrawingStockItem, type MaterialSections } from "./customer-materials";
+import { customerMaterials, gcDoneBy, hasGcMaterial, materialsChanged, pipeChanged, pipeMetres, pipeStockItem, stockItemOf, type DrawingStockItem, type MaterialSections } from "./customer-materials";
 
 /**
  * Who took the material from the store: a plumber (their plumber balance), the customer's own
  * plumber unless another is picked. A supervisor only goes on the entry by name, as in the issue form.
  */
-export type DrawingStockHolder = { plumberId?: string; supervisorId?: string };
+export type DrawingStockHolder = {
+  plumberId?: string;
+  supervisorId?: string;
+  /** Who did the GC: the GC pipe and fittings go to them ("" = the same plumber; left out = as saved on the customer). */
+  gcPlumberId?: string;
+  gcSupervisorId?: string;
+};
 
 export type DrawingStockRow = {
   name: string;
@@ -25,6 +31,10 @@ export type DrawingStockRow = {
   short: number;
   /** The 20 mm MDPE pipe from the GC (Under + Above GC), shown apart in the preview. */
   pipe?: boolean;
+  /** GC material (the pipe, GC fittings): the GC plumber's, when one is named. */
+  gc?: boolean;
+  /** Whose balance it comes from. */
+  plumberName?: string;
 };
 
 /**
@@ -44,7 +54,11 @@ export type StockEntryResult = {
   removed?: number;
   /** Not in the stock master: left out. */
   missing?: string[];
-  short?: { name: string; qty: number; unit: string }[];
+  short?: { name: string; qty: number; unit: string; plumberName?: string }[];
+  /** The GC plumber, when the GC material went to someone else than the customer's plumber. */
+  gcPlumberName?: string;
+  /** GI material left out: only the GC plumber is known, the customer has none. */
+  noPlumberFor?: string[];
   byHand?: string[];
   /** The 20 mm pipe was entered by hand for this customer: left out (the rest went in). */
   pipeByHand?: string;
@@ -61,6 +75,8 @@ const referenceFor = (customerId: string) => `ISO-${customerId}`;
 /** Entered with the button, for a plumber who may not be the customer's. */
 const BUTTON_REMARK = "From the isometric drawing";
 const SAVE_REMARK = "From the customer's material";
+/** GC material entered for the plumber named on the GC tab (never taken for a plumber picked with the button). */
+const GC_REMARK = "From the customer's GC";
 const SHORT_REMARK = "Saved with short stock: issue to the plumber pending";
 const round = (value: number) => Math.round(value * 1000) / 1000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -102,21 +118,35 @@ async function matchStock(
 
     // A plumber picked with the button keeps the entries when the customer is saved later.
     const picked = button ? undefined : earlier.find((row) => row.plumberId && row.plumberId !== customer.plumberId && row.remarks?.startsWith(BUTTON_REMARK))?.plumberId;
-    const plumberId = holder.plumberId || picked || customer.plumberId || earlier[0]?.plumberId;
-    if (!plumberId) return { customer, plumber: null };
-    if (!UUID.test(plumberId)) throw new Error("Plumber not found");
-    const [plumber] = await tx.select({ id: plumbers.id, name: plumbers.name }).from(plumbers).where(eq(plumbers.id, plumberId)).limit(1);
-    if (!plumber) throw new Error("Plumber not found");
-    let supervisor: { id: string; name: string } | null = null;
-    if (holder.supervisorId) {
-      if (!UUID.test(holder.supervisorId)) throw new Error("Supervisor not found");
-      const [row] = await tx.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, holder.supervisorId)).limit(1);
-      if (!row || row.role !== "supervisor") throw new Error("Supervisor not found");
-      supervisor = { id: row.id, name: row.name };
-    }
+    const giPlumberId = holder.plumberId || picked || customer.plumberId || earlier.find((row) => !row.remarks?.startsWith(GC_REMARK))?.plumberId;
+    const plumberOf = async (id: string) => (UUID.test(id) ? (await tx.select({ id: plumbers.id, name: plumbers.name }).from(plumbers).where(eq(plumbers.id, id)).limit(1))[0] : undefined);
+    const supervisorOf = async (id: string) => {
+      const [row] = UUID.test(id) ? await tx.select({ id: users.id, name: users.name, role: users.role }).from(users).where(eq(users.id, id)).limit(1) : [];
+      return row?.role === "supervisor" ? { id: row.id, name: row.name } : null;
+    };
+    // Who did the GC, as said on the GC tab: the GC pipe and fittings are theirs. One who was deleted since counts as blank.
+    const saidGc = gcDoneBy(customer as MaterialSections);
+    const gcPlumberId = holder.gcPlumberId ?? saidGc.plumberId;
+    const gcPlumber = gcPlumberId ? ((await plumberOf(gcPlumberId)) ?? null) : null;
+    if (holder.gcPlumberId && !gcPlumber) throw new Error("Plumber not found");
+    const gcSupervisorId = holder.gcSupervisorId ?? saidGc.supervisorId;
+    const gcSupervisor = gcSupervisorId ? await supervisorOf(gcSupervisorId) : null;
+    if (holder.gcSupervisorId && !gcSupervisor) throw new Error("Supervisor not found");
+    if (!giPlumberId && !gcPlumber) return { customer, plumber: null };
+    const giPlumber = giPlumberId ? ((await plumberOf(giPlumberId)) ?? null) : null;
+    if (giPlumberId && !giPlumber) throw new Error("Plumber not found");
+    const plumber = (giPlumber ?? gcPlumber)!;
+    const supervisor = holder.supervisorId ? await supervisorOf(holder.supervisorId) : null;
+    if (holder.supervisorId && !supervisor) throw new Error("Supervisor not found");
+    const holderOf = (row: { gc?: boolean }) => (row.gc && gcPlumber ? gcPlumber : plumber);
+    /** The supervisor named on an entry; the GC plumber's entries only ever carry the GC supervisor. */
+    const nameOn = (row: { gc?: boolean }) => (row.gc && gcPlumber ? gcSupervisor : row.gc && gcSupervisor ? gcSupervisor : supervisor);
 
     const drawing = customer.isometricDrawing;
-    const wanted = customerMaterials(customer as MaterialSections, options.items ?? drawing?.materials ?? []);
+    const allWanted = customerMaterials(customer as MaterialSections, options.items ?? drawing?.materials ?? []);
+    // Only the GC plumber is known: the GI material waits for the customer's plumber.
+    const wanted = giPlumber ? allWanted : allWanted.filter((item) => item.mdpe);
+    const noPlumberFor = allWanted.filter((item) => !wanted.includes(item)).map((item) => item.name);
     const pipeQty = pipeMetres(customer as MaterialSections);
     const stock = await tx.select({ id: materials.id, name: materials.name, unit: materials.unit, archivedAt: materials.archivedAt }).from(materials).orderBy(materials.name);
     // Two names of one stock item add up.
@@ -129,7 +159,7 @@ async function matchStock(
         same.qty = round(same.qty + item.qty);
         continue;
       }
-      const row: DrawingStockRow = { name: material?.name ?? item.name, unit: material?.unit ?? item.unit, qty: item.qty, materialId: material?.id ?? null, held: 0, short: 0 };
+      const row: DrawingStockRow = { name: material?.name ?? item.name, unit: material?.unit ?? item.unit, qty: item.qty, materialId: material?.id ?? null, held: 0, short: 0, gc: Boolean(item.mdpe) };
       if (material) byMaterial.set(material.id, row);
       rows.push(row);
     }
@@ -159,7 +189,7 @@ async function matchStock(
     const pipeWanted = button ? (options.includePipe ?? pipeEntered) : Boolean(options.pipeChanged) || pipeEntered;
     const pipeIncluded = Boolean(pipeItem) && !pipeListed && !pipeHand && pipeWanted;
     const pipeRow: DrawingStockRow | null =
-      pipeItem && !pipeListed && (pipeQty > 0 || pipeEntered) ? { name: pipeItem.name, unit: pipeItem.unit, qty: pipeQty, materialId: pipeItem.id, held: 0, short: 0, pipe: true } : null;
+      pipeItem && !pipeListed && (pipeQty > 0 || pipeEntered) ? { name: pipeItem.name, unit: pipeItem.unit, qty: pipeQty, materialId: pipeItem.id, held: 0, short: 0, pipe: true, gc: true } : null;
     if (pipeRow && pipeIncluded && pipeQty > 0) {
       byMaterial.set(pipeItem!.id, pipeRow);
       rows.push(pipeRow);
@@ -173,6 +203,7 @@ async function matchStock(
       ? await tx
           .select({
             materialId: materialTransactions.materialId,
+            plumberId: materialTransactions.plumberId,
             held: sql<string>`coalesce(sum(CASE ${materialTransactions.type}
               WHEN 'issue' THEN ${materialTransactions.quantity}
               WHEN 'return' THEN -${materialTransactions.quantity}
@@ -182,14 +213,16 @@ async function matchStock(
               ELSE 0 END), 0)`,
           })
           .from(materialTransactions)
-          .where(and(eq(materialTransactions.plumberId, plumber.id), inArray(materialTransactions.materialId, heldIds)))
-          .groupBy(materialTransactions.materialId)
+          .where(and(inArray(materialTransactions.plumberId, [...new Set([plumber.id, gcPlumber?.id ?? plumber.id])]), inArray(materialTransactions.materialId, heldIds)))
+          .groupBy(materialTransactions.materialId, materialTransactions.plumberId)
       : [];
     const withPipe = new Map(byMaterial);
     if (pipeRow?.materialId) withPipe.set(pipeRow.materialId, pipeRow);
     for (const [id, row] of withPipe) {
-      const own = earlier.filter((entry) => entry.materialId === id && entry.plumberId === plumber.id).reduce((sum, entry) => sum + Number(entry.quantity), 0);
-      row.held = round(Number(holdings.find((item) => item.materialId === id)?.held ?? 0) + own);
+      const by = holderOf(row);
+      row.plumberName = by.name;
+      const own = earlier.filter((entry) => entry.materialId === id && entry.plumberId === by.id).reduce((sum, entry) => sum + Number(entry.quantity), 0);
+      row.held = round(Number(holdings.find((item) => item.materialId === id && item.plumberId === by.id)?.held ?? 0) + own);
       row.short = round(Math.max(0, row.qty - Math.max(row.held, 0)));
     }
 
@@ -213,7 +246,7 @@ async function matchStock(
     const pipe: PipeStock | null = pipeRow
       ? { name: pipeRow.name, unit: pipeRow.unit, qty: pipeRow.qty, materialId: pipeRow.materialId, held: pipeRow.held, short: pipeRow.short, entered: pipeEntered, included: pipeIncluded && pipeQty > 0, byHand: Boolean(pipeHand) }
       : null;
-    const summary = { customer, plumber, supervisor, earlierEntries: earlier.length, rows, byHand, pipe, posted: 0, removed: 0 };
+    const summary = { customer, plumber, gcPlumber, supervisor, gcSupervisor, noPlumberFor, earlierEntries: earlier.length, rows, byHand, pipe, posted: 0, removed: 0 };
     if (!confirm || (byHand.length && !button)) return summary;
     if (button && !ids.length && !earlier.length) throw new Error("None of the customer's material is in the stock master yet");
 
@@ -228,7 +261,7 @@ async function matchStock(
       const want = byMaterial.get(id);
       if (!want && drawingUnknown) continue;
       const [first] = entries;
-      if (want && entries.length === 1 && Number(first.quantity) === want.qty && first.plumberId === plumber.id && (!supervisor || first.supervisorId === supervisor.id)) {
+      if (want && entries.length === 1 && Number(first.quantity) === want.qty && first.plumberId === holderOf(want).id && (nameOn(want) ? first.supervisorId === nameOn(want)!.id : !first.remarks?.startsWith(GC_REMARK) || !first.supervisorId)) {
         kept.add(id);
         continue;
       }
@@ -238,29 +271,31 @@ async function matchStock(
       }
       // Entered again under its own date: a correction doesn't move the use to today.
       dates.set(id, first.transactionDate);
-      supervisors.set(id, { id: first.supervisorId, name: first.supervisorName });
+      if (!first.remarks?.startsWith(GC_REMARK)) supervisors.set(id, { id: first.supervisorId, name: first.supervisorName });
     }
 
     const today = new Date(new Date().toISOString().slice(0, 10));
     for (const [id, row] of byMaterial) {
       if (kept.has(id)) continue;
-      const by = supervisor ?? supervisors.get(id) ?? null;
+      const holding = holderOf(row);
+      const by = nameOn(row) ?? supervisors.get(id) ?? null;
+      const remark = row.gc && gcPlumber ? GC_REMARK : button || picked ? BUTTON_REMARK : SAVE_REMARK;
       await tx.insert(materialTransactions).values({
         materialId: id,
         type: "consumption",
         quantity: String(row.qty),
         quantityDelta: String(-row.qty),
         // From the source (purchase / PBG) the plumber holds most of.
-        source: (await heldSource(tx, plumber.id, id)) ?? "purchase",
+        source: (await heldSource(tx, holding.id, id)) ?? "purchase",
         projectId: customer.projectId,
-        plumberId: plumber.id,
+        plumberId: holding.id,
         supervisorId: by?.id ?? null,
         supervisorName: by?.name ?? null,
         customerId,
         reportNo: customer.giReportNumber || null,
         referenceNo: reference,
         transactionDate: dates.get(id) ?? today,
-        remarks: [button || picked ? BUTTON_REMARK : SAVE_REMARK, row.short > 0 ? SHORT_REMARK : ""].filter(Boolean).join(" | "),
+        remarks: [remark, row.short > 0 ? SHORT_REMARK : ""].filter(Boolean).join(" | "),
         createdBy: currentUser.id,
       });
       summary.posted += 1;
@@ -269,9 +304,10 @@ async function matchStock(
   });
 
   if (result.plumber && (result.posted || result.removed)) {
-    const { customer, plumber, posted, removed, supervisor } = result;
-    if (["super_admin", "admin"].includes(currentUser.role) && customer.projectId && plumber.id !== customer.plumberId) {
-      await ensureProjectMembers(customer.projectId, { plumberIds: [plumber.id] }, currentUser.id);
+    const { customer, plumber, gcPlumber, posted, removed, supervisor } = result;
+    const others = [...new Set([plumber.id, gcPlumber?.id ?? plumber.id])].filter((id) => id !== customer.plumberId);
+    if (["super_admin", "admin"].includes(currentUser.role) && customer.projectId && others.length) {
+      await ensureProjectMembers(customer.projectId, { plumberIds: others }, currentUser.id);
     }
     await auditService.log({
       userId: currentUser.id,
@@ -279,10 +315,29 @@ async function matchStock(
       action: button ? "Material From Isometric Drawing" : "Material From Customer",
       recordId: customerId,
       projectId: customer.projectId,
-      description: `Entered ${posted} material${posted === 1 ? "" : "s"} of ${customer.customerName ?? customer.trBpNumber ?? "a customer"} as ${plumber.name}'s consumption${supervisor ? ` (supervisor ${supervisor.name})` : ""}${removed ? ` (${removed} earlier entries taken back)` : ""}`,
+      description: `Entered ${posted} material${posted === 1 ? "" : "s"} of ${customer.customerName ?? customer.trBpNumber ?? "a customer"} as ${plumber.name}'s consumption${gcPlumber && gcPlumber.id !== plumber.id ? `, the GC as ${gcPlumber.name}'s` : ""}${supervisor ? ` (supervisor ${supervisor.name})` : ""}${removed ? ` (${removed} earlier entries taken back)` : ""}`,
     });
   }
   return result;
+}
+
+async function saveGcDoneBy(customerId: string, holder: DrawingStockHolder) {
+  const db = getDb();
+  const patch: Record<string, string> = {};
+  if (holder.gcPlumberId !== undefined) {
+    const [row] = UUID.test(holder.gcPlumberId) ? await db.select({ name: plumbers.name }).from(plumbers).where(eq(plumbers.id, holder.gcPlumberId)).limit(1) : [];
+    if (holder.gcPlumberId && !row) throw new Error("Plumber not found");
+    Object.assign(patch, { gcPlumberId: holder.gcPlumberId, gcPlumberName: row?.name ?? "" });
+  }
+  if (holder.gcSupervisorId !== undefined) {
+    const [row] = UUID.test(holder.gcSupervisorId) ? await db.select({ name: users.name, role: users.role }).from(users).where(eq(users.id, holder.gcSupervisorId)).limit(1) : [];
+    if (holder.gcSupervisorId && row?.role !== "supervisor") throw new Error("Supervisor not found");
+    Object.assign(patch, { gcSupervisorId: holder.gcSupervisorId, gcSupervisorName: row?.name ?? "" });
+  }
+  await db
+    .update(customers)
+    .set({ lmcPipelineWork: sql`coalesce(${customers.lmcPipelineWork}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb` })
+    .where(eq(customers.id, customerId));
 }
 
 /**
@@ -299,6 +354,8 @@ export async function stockFromDrawing(
   includePipe?: boolean,
 ) {
   await assertCustomerAccess(currentUser, customerId);
+  // Who did the GC, picked here: kept on the customer, so a later save goes to the same plumber.
+  if (confirm && (holder.gcPlumberId !== undefined || holder.gcSupervisorId !== undefined)) await saveGcDoneBy(customerId, holder);
   const done = await matchStock(customerId, currentUser, { items, holder, confirm, button: true, includePipe });
   if (!done.plumber) throw new Error("Pick the plumber who took the material (the customer has none assigned)");
   return {
@@ -306,6 +363,12 @@ export async function stockFromDrawing(
     plumberName: done.plumber.name,
     supervisorId: done.supervisor?.id ?? null,
     supervisorName: done.supervisor?.name ?? null,
+    gcPlumberId: done.gcPlumber?.id ?? null,
+    gcPlumberName: done.gcPlumber?.name ?? null,
+    gcSupervisorId: done.gcSupervisor?.id ?? null,
+    /** Whether there is GC material to ask a GC plumber for. */
+    hasGc: hasGcMaterial(done.customer as MaterialSections),
+    noPlumberFor: done.noPlumberFor,
     earlierEntries: done.earlierEntries,
     // The 20 mm pipe comes apart (`pipe`), with the admin's tick.
     rows: done.rows.filter((row) => !row.pipe),
@@ -340,11 +403,13 @@ export async function stockAfterSave(
     }
     // The plumber only now set on a customer saved without one: the pipe already had its metres, so it
     // isn't entered by itself (it isn't "this save's" pipe), but say so, for the button.
-    const plumberJustSet = Boolean(before && !before.plumberId && after.plumberId);
+    // The same when the GC plumber is only now named on an older customer.
+    const plumberJustSet = Boolean(before && ((!before.plumberId && after.plumberId) || gcDoneBy(before).plumberId !== gcDoneBy(after).plumberId));
     const pipeNotEntered =
       plumberJustSet && !pipeNow && done.pipe && done.pipe.qty > 0 && !done.pipe.entered && !done.pipe.byHand ? done.pipe.name : undefined;
-    const short = done.rows.filter((row) => row.materialId && row.short > 0).map((row) => ({ name: row.name, qty: row.short, unit: row.unit }));
-    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short, pipeByHand, pipeNotEntered };
+    const gcPlumberName = done.gcPlumber && done.gcPlumber.id !== done.plumber.id && done.rows.some((row) => row.gc) ? done.gcPlumber.name : undefined;
+    const short = done.rows.filter((row) => row.materialId && row.short > 0).map((row) => ({ name: row.name, qty: row.short, unit: row.unit, plumberName: row.plumberName }));
+    return { state: done.posted || done.removed ? "entered" : "unchanged", plumberName: done.plumber.name, posted: done.posted, removed: done.removed, missing, short, pipeByHand, pipeNotEntered, gcPlumberName, noPlumberFor: done.noPlumberFor.length ? done.noPlumberFor : undefined };
   } catch (error) {
     console.error("Customer material to stock failed", after.id, error);
     return { state: "failed" };
